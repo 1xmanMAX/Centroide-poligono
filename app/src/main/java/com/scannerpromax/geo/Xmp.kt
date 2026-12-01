@@ -5,7 +5,7 @@ import java.io.ByteArrayOutputStream
 /** Campos que la app escribe en el XMP de una foto georreferenciada. */
 data class GeoXmp(
     val title: String = "",
-    /** dc:description (descripción corta + detallada). */
+    /** dc:description (descripción detallada oculta: nunca va en el sello). */
     val description: String = "",
     val credit: String = "",
     val creator: String = "",
@@ -15,7 +15,13 @@ data class GeoXmp(
     val utmNorthing: Double? = null,
     val accuracyM: Float? = null,
     val project: String = "",
-    val shortDescription: String = "",
+    val ref: String = "",
+    val partida: String = "",
+    val photoNumber: String = "",
+    val incident: String = "",
+    val phase: String = "",
+    val progresiva: String = "",
+    val tags: String = "",
     val detailedDescription: String = "",
     val datum: String = "WGS84",
     val captureTime: String = "",
@@ -43,7 +49,7 @@ object Xmp {
     private fun unesc(s: String): String = s.replace("&#xA;", "\n").replace("&#x9;", "\t").replace("&#10;", "\n")
         .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 
-    private fun num(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.3f", it) }
+    private fun num(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.4f", it) }
 
     fun build(x: GeoXmp): String {
         fun alt(tag: String, v: String) = if (v.isEmpty()) "" else
@@ -70,7 +76,13 @@ object Xmp {
             append(el("geofoto:Datum", x.datum))
             append(el("geofoto:HorizontalAccuracy", x.accuracyM?.let { String.format(java.util.Locale.US, "%.1f", it) }))
             append(el("geofoto:Project", x.project))
-            append(el("geofoto:ShortDescription", x.shortDescription))
+            append(el("geofoto:PhotoNumber", x.photoNumber))
+            append(el("geofoto:Partida", x.partida))
+            append(el("geofoto:Ref", x.ref))
+            append(el("geofoto:Progresiva", x.progresiva))
+            append(el("geofoto:Incident", x.incident))
+            append(el("geofoto:IncidentPhase", x.phase))
+            append(el("geofoto:Tags", x.tags))
             append(el("geofoto:DetailedDescription", x.detailedDescription))
             append(el("geofoto:CaptureTime", x.captureTime))
             append(el("geofoto:GnssTime", x.gnssTime))
@@ -107,7 +119,13 @@ object Xmp {
             utmNorthing = el("geofoto:UtmNorthing").toDoubleOrNull(),
             accuracyM = el("geofoto:HorizontalAccuracy").toFloatOrNull(),
             project = el("geofoto:Project"),
-            shortDescription = el("geofoto:ShortDescription"),
+            ref = el("geofoto:Ref"),
+            partida = el("geofoto:Partida"),
+            photoNumber = el("geofoto:PhotoNumber"),
+            incident = el("geofoto:Incident"),
+            phase = el("geofoto:IncidentPhase"),
+            progresiva = el("geofoto:Progresiva"),
+            tags = el("geofoto:Tags"),
             detailedDescription = el("geofoto:DetailedDescription"),
             datum = el("geofoto:Datum"),
             captureTime = el("geofoto:CaptureTime"),

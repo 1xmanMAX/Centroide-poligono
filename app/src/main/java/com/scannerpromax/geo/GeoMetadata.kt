@@ -49,13 +49,18 @@ object GeoMetadata {
     /** Racional EXIF «num/den» con [den] fijo. */
     private fun rational(v: Double, den: Long) = "${(abs(v) * den).roundToLong()}/$den"
 
-    fun xmpFor(meta: GeoPhotoMeta): GeoXmp {
+    /** Título visible de la foto: «F0012 · 02.01.03 · Eje A-3». */
+    fun title(meta: GeoPhotoMeta, inc: Incidencia?): String = listOfNotNull(
+        meta.codigo.takeIf { meta.numero > 0 }, meta.partida?.takeIf { it.isNotBlank() }, meta.ref.takeIf { it.isNotBlank() },
+        inc?.let { i -> listOfNotNull(i.codigo, meta.fase?.label).joinToString(" ") },
+    ).joinToString(" · ")
+
+    fun xmpFor(meta: GeoPhotoMeta, inc: Incidencia? = null): GeoXmp {
         val tz = TimeZone.getTimeZone(meta.timeZoneId)
         val u = meta.fix?.utm
-        val desc = listOf(meta.shortDescription, meta.detailedDescription).filter { it.isNotBlank() }.joinToString("\n\n")
         return GeoXmp(
-            title = meta.shortDescription.ifBlank { meta.project },
-            description = desc,
+            title = title(meta, inc).ifBlank { meta.project },
+            description = meta.descripcion,
             credit = meta.institution,
             creator = meta.institution,
             rights = if (meta.institution.isBlank()) "" else "© ${meta.institution}",
@@ -64,8 +69,14 @@ object GeoMetadata {
             utmNorthing = u?.northing,
             accuracyM = meta.fix?.accuracyM,
             project = meta.project,
-            shortDescription = meta.shortDescription,
-            detailedDescription = meta.detailedDescription,
+            ref = meta.ref,
+            partida = meta.partida.orEmpty(),
+            photoNumber = if (meta.numero > 0) meta.codigo else "",
+            incident = inc?.let { "${it.codigo} ${it.tipo.label}" }.orEmpty(),
+            phase = meta.fase?.label.orEmpty(),
+            progresiva = meta.progresiva,
+            tags = meta.etiquetas.joinToString(", "),
+            detailedDescription = meta.descripcion,
             captureTime = isoTime(meta.captureTimeMs, tz),
             gnssTime = meta.gnssTimeMs?.let { isoTime(it, TimeZone.getTimeZone("UTC")) }.orEmpty(),
             address = meta.address.orEmpty(),
@@ -77,7 +88,7 @@ object GeoMetadata {
      * Escribe EXIF + XMP en [file] (JPEG). [cameraSource] = JPEG del que copiar las etiquetas de cámara (el original
      * cuando [file] es la versión con sello, recodificada).
      */
-    fun write(file: File, meta: GeoPhotoMeta, cameraSource: File? = null, normalizeOrientation: Boolean = cameraSource != null) {
+    fun write(file: File, meta: GeoPhotoMeta, inc: Incidencia? = null, cameraSource: File? = null, normalizeOrientation: Boolean = cameraSource != null) {
         val exif = ExifInterface(file.absolutePath)
         cameraSource?.takeIf { it.isFile && it != file }?.let { src ->
             runCatching {
@@ -99,9 +110,10 @@ object GeoMetadata {
         exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, subSec)
         exif.setAttribute(ExifInterface.TAG_SOFTWARE, SOFTWARE)
 
-        val desc = ascii(meta.shortDescription)
+        // ImageDescription = referencias (N°, partida, ref); UserComment = descripción detallada oculta + proyecto
+        val desc = ascii(title(meta, inc))
         exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, desc.ifEmpty { null })
-        val comment = listOf(meta.shortDescription, meta.detailedDescription, meta.project).filter { it.isNotBlank() }.joinToString(" | ")
+        val comment = listOf(meta.descripcion, meta.project).filter { it.isNotBlank() }.joinToString(" | ")
         // UserComment: código de juego de caracteres de 8 bytes + texto (ASCII)
         exif.setAttribute(ExifInterface.TAG_USER_COMMENT, if (comment.isBlank()) null else "ASCII\u0000\u0000\u0000" + ascii(comment))
         if (meta.institution.isNotBlank()) {
@@ -133,7 +145,7 @@ object GeoMetadata {
         // la versión con sello se dibuja ya derecha; el original conserva la orientación que puso la cámara
         if (normalizeOrientation) exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
         exif.saveAttributes()
-        writeXmp(file, Xmp.build(xmpFor(meta)))
+        writeXmp(file, Xmp.build(xmpFor(meta, inc)))
     }
 
     fun writeXmp(file: File, xmp: String) {

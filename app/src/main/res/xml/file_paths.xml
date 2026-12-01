@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="documents" path="documents/" />
+    <!-- Fotos georreferenciadas (Foto GPS): se comparten tal cual, con su EXIF/XMP -->
+    <files-path name="geofoto" path="geofoto/" />
     <cache-path name="cache" path="." />
 </paths>
