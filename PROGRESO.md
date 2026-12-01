@@ -393,3 +393,4 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   Permiso de ubicación solo en el canal libre (src/libre/AndroidManifest.xml; PlayPolicyTest). Entradas: menú ••• de
   Inicio «Foto GPS (obras)» y «FOTO GPS» en el selector de modos de la cámara. Notas: /tmp/claude-0/bench/notes_geofoto.md.
   Falta: probar en móvil (apps de cámara de varias marcas, GPS con la cámara en primer plano, brújula, Geocoder sin GMS).
+- 2026-12-01: FUSIONADO libre-geofoto (Foto GPS: proyectos, cámara nativa, sello mapa+UTM+fecha/hora+lugar+logo, metadatos XMP/EXIF, incidencias, ZIP para IA). Libre 1.6.0 (versionCode 7), release firmada, 737 tests OK. Falta probar en móvil.
