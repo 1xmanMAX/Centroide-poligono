@@ -109,6 +109,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
+    // Canal libre: manifiesto extra con el permiso de ubicación de «Foto GPS» (src/libre/AndroidManifest.xml). Se cuelga
+    // de los tipos de compilación (no hay sabores) y SOLO si scanner.canal=libre: la rama playstore no lo lleva.
+    if (esLibre) {
+        sourceSets.getByName("debug").manifest.srcFile("src/libre/AndroidManifest.xml")
+        sourceSets.getByName("release").manifest.srcFile("src/libre/AndroidManifest.xml")
+    }
     // Recursos Android en los tests JVM: los necesitan las capturas de pantalla con Robolectric (src/test/.../screenshots).
     testOptions { unitTests { isIncludeAndroidResources = true } }
     // Release = perfil de referencia (src/main/baseline-prof.txt) compilado a assets/dexopt/baseline.prof;

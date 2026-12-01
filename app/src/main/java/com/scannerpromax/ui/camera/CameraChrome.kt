@@ -346,7 +346,13 @@ internal fun ZoomPills(ratio: Float, min: Float, max: Float, onSelect: (Float) -
  * amarillo y centrado. [enabled] = false lo atenúa (anverso de DNI pendiente: el cambio guarda una cara).
  */
 @Composable
-internal fun ModeTextSelector(selected: ScanMode, onSelect: (ScanMode) -> Unit, modifier: Modifier = Modifier) {
+internal fun ModeTextSelector(
+    selected: ScanMode,
+    onSelect: (ScanMode) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Modo extra al final («FOTO GPS»): abre su propia pantalla en vez de cambiar de modo. */
+    onGeoPhoto: (() -> Unit)? = null,
+) {
     val modes = CameraModeOrder
     val state = rememberLazyListState()
     val perf = LocalPerf.current
@@ -391,6 +397,21 @@ internal fun ModeTextSelector(selected: ScanMode, onSelect: (ScanMode) -> Unit, 
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Tab, onClickLabel = "Modo ${m.label}") { onSelect(m) }
                         .semantics { this.selected = isSel; contentDescription = "Modo ${m.label}" }
+                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                )
+            }
+            if (onGeoPhoto != null) item(key = "GEO") {
+                Text(
+                    "FOTO GPS",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Tab, onClickLabel = "Foto GPS") { onGeoPhoto() }
+                        .semantics { contentDescription = "Foto GPS: foto georreferenciada de obra" }
                         .padding(horizontal = 4.dp, vertical = 10.dp),
                 )
             }

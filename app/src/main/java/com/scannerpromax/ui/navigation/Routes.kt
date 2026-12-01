@@ -19,6 +19,19 @@ object Routes {
     const val ALBUM_CAMERA = "album/{albumId}/camera/{pageId}/{slotId}"
     const val ALBUM_CROP = "album/{albumId}/crop/{pageId}/{slotId}?src={src}"
 
+    // Foto GPS (fotos georreferenciadas de obra; solo canal libre)
+    const val GEO = "geo"
+    const val GEO_PROJECT = "geo/p/{pid}"
+    const val GEO_CAPTURE = "geo/p/{pid}/captura?inc={inc}&fase={fase}"
+    const val GEO_PHOTO = "geo/p/{pid}/f/{fid}"
+    const val GEO_INCIDENTS = "geo/p/{pid}/incidencias"
+    const val GEO_EDIT = "geo/p/{pid}/editar"
+    fun geoProject(pid: String) = "geo/p/$pid"
+    fun geoCapture(pid: String, incId: String? = null, fase: String? = null) = "geo/p/$pid/captura?inc=${incId.orEmpty()}&fase=${fase.orEmpty()}"
+    fun geoPhoto(pid: String, fid: String) = "geo/p/$pid/f/$fid"
+    fun geoIncidents(pid: String) = "geo/p/$pid/incidencias"
+    fun geoEdit(pid: String) = "geo/p/$pid/editar"
+
     /** [docId] null = documento nuevo. */
     /** [replacePageId] = volver a escanear esa página: una sola captura que ocupa su lugar. */
     fun camera(mode: ScanMode = ScanMode.DOCUMENT, docId: String? = null, replacePageId: String? = null) =

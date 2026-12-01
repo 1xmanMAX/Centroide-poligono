@@ -18,8 +18,25 @@ class PlayPolicyTest {
             "MANAGE_EXTERNAL_STORAGE", "REQUEST_INSTALL_PACKAGES", "ACCESS_FINE_LOCATION", "RECORD_AUDIO")) {
             assertFalse(p, manifest.contains("android.permission.$p"))
         }
+        // ACCESS_FINE_LOCATION: nunca en el manifiesto PRINCIPAL (el que hereda playstore); «Foto GPS» lo declara en
+        // src/libre/AndroidManifest.xml, que solo se fusiona en el canal libre (ver ubicacionSoloEnCanalLibre).
         // WRITE_EXTERNAL_STORAGE solo hasta Android 9 (exportar a Descargas en API 24-28).
         assertTrue(Regex("""WRITE_EXTERNAL_STORAGE"\s+android:maxSdkVersion="28"""").containsMatchIn(manifest))
+    }
+
+    /** Ubicación (Foto GPS): permitida en el canal libre; en playstore ni el permiso ni la función. */
+    @Test fun ubicacionSoloEnCanalLibre() {
+        assertTrue(
+            "src/libre/AndroidManifest.xml debe cablearse solo con if (esLibre)",
+            Regex("""if \(esLibre\) \{\s*sourceSets\.getByName\("debug"\)\.manifest\.srcFile\("src/libre/AndroidManifest\.xml"\)""").containsMatchIn(gradle),
+        )
+        assertFalse(manifest.contains("ACCESS_COARSE_LOCATION"))
+        if (BuildConfig.CANAL == "playstore") {
+            assertFalse(BuildConfig.LIBRE)
+            assertFalse(com.scannerpromax.geo.GeoPhotoStore.enabled)
+        } else {
+            assertTrue(com.scannerpromax.geo.GeoPhotoStore.enabled)
+        }
     }
 
     @Test fun servicioEnPrimerPlanoConTipo() {

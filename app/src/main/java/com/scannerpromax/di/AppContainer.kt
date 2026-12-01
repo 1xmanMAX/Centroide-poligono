@@ -157,6 +157,9 @@ class AppContainer(context: Context) {
 
     val imageExporter: ImageExporter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { ImageExporter(appContext) }
 
+    /** «Foto GPS»: fotos georreferenciadas con sello (solo canal libre, ver GeoPhotoStore.enabled). */
+    val geoPhotos: com.scannerpromax.geo.GeoPhotoStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { com.scannerpromax.geo.GeoPhotoStore(appContext) }
+
     /** Modelos descargables: Indra y la maquetación (estado, descargas en segundo plano, borrado). */
     val models: ModelManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { ModelManager(appContext) }
 

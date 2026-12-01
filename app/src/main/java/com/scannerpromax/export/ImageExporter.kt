@@ -35,6 +35,30 @@ class ImageExporter(private val context: Context) {
             }
         }
 
+    /**
+     * Copia [file] a la galería (Pictures/EscanerProMax/[subfolder]) byte a byte, SIN recodificar: conserva el EXIF y
+     * el XMP (fotos georreferenciadas).
+     */
+    suspend fun copyToGallery(file: File, displayName: String, mime: String, subfolder: String? = null): Uri = withContext(Dispatchers.IO) {
+        val name = sanitizeName(displayName).ifEmpty { file.name }
+        val folder = if (subfolder.isNullOrBlank()) FOLDER else "$FOLDER/${sanitizeName(subfolder)}"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$folder")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            insertAndWrite(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) { out ->
+                file.inputStream().use { it.copyTo(out, BUFFER) }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), folder)
+            writeLegacy(dir, name, mime) { out -> file.inputStream().use { it.copyTo(out, BUFFER) } }
+        }
+    }
+
     /** Guarda un PDF en Descargas (MediaStore Downloads/EscanerProMax en API 29+). */
     suspend fun savePdfToDownloads(pdf: File, displayName: String): Uri = saveToDownloads(pdf, displayName, MIME_PDF, "pdf")
 
@@ -220,7 +244,8 @@ class ImageExporter(private val context: Context) {
         val path = file.canonicalPath
         val docs = File(context.filesDir, "documents").canonicalPath
         val cache = context.cacheDir.canonicalPath
-        if (path.startsWith(docs + File.separator) || path.startsWith(cache + File.separator)) return file
+        val geo = File(context.filesDir, "geofoto").canonicalPath
+        if (path.startsWith(docs + File.separator) || path.startsWith(cache + File.separator) || path.startsWith(geo + File.separator)) return file
         val dir = File(context.cacheDir, "share").apply { mkdirs() }
         val copy = File(dir, file.name)
         file.copyTo(copy, overwrite = true)

@@ -1,0 +1,189 @@
+package com.scannerpromax.geo
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * `manifiesto.json` (legible por máquina, versionado) y `LEEME_PARA_IA.md` del ZIP de exportación: todo lo que una IA
+ * externa necesita para redactar el panel fotográfico del informe mensual a partir de las fotos y sus metadatos.
+ */
+object GeoManifest {
+    const val SCHEMA = "escanerpromax.fotogps.manifiesto"
+    const val SCHEMA_VERSION = 1
+
+    private val pretty = Json { prettyPrint = true; prettyPrintIndent = "  " }
+
+    private fun s(v: String?): JsonElement = if (v.isNullOrBlank()) JsonNull else JsonPrimitive(v)
+    private fun n(v: Number?): JsonElement = if (v == null) JsonNull else JsonPrimitive(v)
+    private fun isoDay(ms: Long, zone: ZoneId) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().toString()
+
+    fun build(
+        db: ProyectoDb,
+        range: ExportRange,
+        variant: ExportVariant,
+        rows: List<IndexRow>,
+        incs: List<Incidencia>,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        val p = db.proyecto
+        val exported = rows.associateBy { it.meta.id }
+        val obj = buildJsonObject {
+            put("schema", JsonPrimitive(SCHEMA))
+            put("schema_version", JsonPrimitive(SCHEMA_VERSION))
+            put("generado", JsonPrimitive(GeoMetadata.isoTime(nowMs, TimeZone.getTimeZone(zone))))
+            put("generador", JsonPrimitive("ESCÁNER PRO MAX · Foto GPS"))
+            put("proyecto", buildJsonObject {
+                put("obra", s(p.nombre)); put("entidad", s(p.entidad)); put("contratista", s(p.contratista))
+                put("cui", s(p.cui)); put("ubicacion", s(p.ubicacion))
+            })
+            put("periodo", buildJsonObject {
+                put("nombre", s(range.nombre))
+                if (range != ExportRange.ALL) {
+                    put("desde", JsonPrimitive(LocalDate.ofEpochDay(range.desdeDia).toString()))
+                    put("hasta", JsonPrimitive(LocalDate.ofEpochDay(range.hastaDia).toString()))
+                }
+            })
+            put("copias", JsonPrimitive(when (variant) { ExportVariant.STAMPED -> "con_etiqueta"; ExportVariant.ORIGINAL -> "sin_etiqueta"; ExportVariant.BOTH -> "ambas" }))
+            put("sistema_coordenadas", buildJsonObject {
+                put("datum", JsonPrimitive("WGS84")); put("proyeccion", JsonPrimitive("UTM"))
+                put("nota", JsonPrimitive("Zona UTM y hemisferio por foto. PSAD56 no soportado."))
+            })
+            put("partidas", buildJsonArray {
+                p.partidas.forEach { pa -> add(buildJsonObject { put("codigo", s(pa.codigo)); put("nombre", s(pa.nombre)) }) }
+            })
+            put("incidencias", buildJsonArray {
+                incs.forEach { i ->
+                    add(buildJsonObject {
+                        put("id", JsonPrimitive(i.codigo)); put("tipo", JsonPrimitive(i.tipo.label))
+                        put("inicio", JsonPrimitive(isoDay(i.inicioMs, zone)))
+                        put("fin", i.finMs?.let { JsonPrimitive(isoDay(it, zone)) } ?: JsonNull)
+                        put("dias", JsonPrimitive(i.dias(nowMs, zone)))
+                        put("estado", JsonPrimitive(if (i.abierta) "en_curso" else "cerrada"))
+                        put("partidas_afectadas", JsonArray(i.partidas.map { JsonPrimitive(it) }))
+                        put("descripcion", s(i.descripcion))
+                        put("fotos", buildJsonArray {
+                            db.fotos.filter { it.incidenciaId == i.id && it.id in exported }.sortedBy { it.captureTimeMs }.forEach { f ->
+                                add(buildJsonObject { put("id", JsonPrimitive(f.id)); put("n", JsonPrimitive(f.numero)); put("fase", s(f.fase?.label)) })
+                            }
+                        })
+                    })
+                }
+            })
+            put("fotos", buildJsonArray {
+                rows.forEach { r ->
+                    val m = r.meta
+                    val f = m.fix
+                    val u = f?.utm
+                    add(buildJsonObject {
+                        put("id", JsonPrimitive(m.id)); put("n", JsonPrimitive(m.numero)); put("codigo", JsonPrimitive(m.codigo))
+                        put("archivos", buildJsonObject {
+                            put("con_etiqueta", s(r.stampedPath)); put("sin_etiqueta", s(r.originalPath)); put("para_ia", s(r.aiPath))
+                        })
+                        put("fecha_hora", JsonPrimitive(GeoMetadata.isoTime(m.captureTimeMs, TimeZone.getTimeZone(m.timeZoneId))))
+                        put("zona_horaria", JsonPrimitive(m.timeZoneId))
+                        put("hora_gnss_utc", m.gnssTimeMs?.let { JsonPrimitive(GeoMetadata.isoTime(it, TimeZone.getTimeZone("UTC"))) } ?: JsonNull)
+                        put("ubicacion", if (f == null) JsonNull else buildJsonObject {
+                            put("lat", JsonPrimitive(f.lat)); put("lon", JsonPrimitive(f.lon))
+                            put("utm_zona", JsonPrimitive(u!!.zoneLabel)); put("utm_hemisferio", JsonPrimitive(if (u.south) "S" else "N"))
+                            put("utm_este", JsonPrimitive(Math.round(u.easting * 100) / 100.0)); put("utm_norte", JsonPrimitive(Math.round(u.northing * 100) / 100.0))
+                            put("altitud_m", n(f.altitude?.let { Math.round(it * 10) / 10.0 }))
+                            put("precision_m", n(f.accuracyM?.let { Math.round(it * 10) / 10.0 }))
+                            put("fuente", JsonPrimitive(f.provider)); put("ultima_conocida", JsonPrimitive(f.lastKnown))
+                            put("satelites", n(f.satellitesUsed))
+                        })
+                        put("rumbo_grados", n(m.headingDeg?.let { Math.round(it).toInt() }))
+                        put("direccion", s(m.address))
+                        put("partida", if (m.partida.isNullOrBlank()) JsonNull else buildJsonObject {
+                            put("codigo", JsonPrimitive(m.partida)); put("nombre", s(p.partida(m.partida)?.nombre))
+                        })
+                        put("descripcion_corta", s(m.ref))
+                        put("descripcion_detallada", s(m.descripcion))
+                        put("progresiva", s(m.progresiva))
+                        put("etiquetas", JsonArray(m.etiquetas.map { JsonPrimitive(it) }))
+                        put("incidencia", if (r.inc == null) JsonNull else buildJsonObject {
+                            put("id", JsonPrimitive(r.inc.codigo)); put("tipo", JsonPrimitive(r.inc.tipo.label)); put("fase", s(m.fase?.label))
+                        })
+                        put("camara", JsonPrimitive(if (m.fuente == FuenteFoto.NATIVA) "camara_del_telefono" else "camara_integrada"))
+                        put("mapa_en_sello", JsonPrimitive(m.mapState.name.lowercase()))
+                    })
+                }
+            })
+        }
+        return pretty.encodeToString(JsonObject.serializer(), obj)
+    }
+
+    fun readmeForAi(p: Proyecto, r: ExportRange, v: ExportVariant, nFotos: Int, nInc: Int, paraIa: Boolean, nowMs: Long): String {
+        val fecha = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(nowMs))
+        val periodo = r.nombre + if (r != ExportRange.ALL) " (${LocalDate.ofEpochDay(r.desdeDia)} a ${LocalDate.ofEpochDay(r.hastaDia)})" else ""
+        return """
+# Fotos de obra para el panel fotográfico — ${p.nombre}
+
+Exportado el $fecha con ESCÁNER PRO MAX (Foto GPS). Periodo: **$periodo**. Fotos: **$nFotos**. Incidencias: **$nInc**.
+${if (p.cui.isNotBlank()) "CUI: ${p.cui}. " else ""}${if (p.entidad.isNotBlank()) "Entidad: ${p.entidad}. " else ""}${if (p.contratista.isNotBlank()) "Contratista: ${p.contratista}. " else ""}${if (p.ubicacion.isNotBlank()) "Ubicación: ${p.ubicacion}." else ""}
+
+Este ZIP NO es el panel fotográfico: contiene las fotos y TODOS sus datos para que una IA (u otra persona) lo redacte.
+
+## Estructura
+
+| Ruta | Contenido |
+|---|---|
+| `manifiesto.json` | Datos completos y legibles por máquina (esquema `$SCHEMA` v$SCHEMA_VERSION). **Fuente principal.** |
+| ${if (v == ExportVariant.BOTH) "`Con etiqueta/…` y `Sin etiqueta/…`" else "`Fotos/…`, `Incidencias/…`"} | Fotos ${v.label.lowercase()}. Con etiqueta = franja con mapa, UTM, fecha/hora y lugar; sin etiqueta = original intacto de la cámara. |
+| `Fotos/<partida>/` | Fotos de cada partida (`Sin partida/` si no se indicó). |
+| `Incidencias/<ID tipo (inicio a fin)>/` | Fotos de cada incidencia o retraso (fases INICIO, SEGUIMIENTO, FIN). |
+${if (paraIa) "| `para_ia/F0001.jpg…` | Copias reducidas (1600 px, JPEG 85) del original, con los mismos metadatos, para subirlas a una IA. |\n" else ""}| `indice.xlsx`, `indice_fotos.csv` | Índice para personas (CSV en UTF-8 con BOM, separador «;»). |
+| `incidencias.csv` | Resumen de incidencias: ID, tipo, inicio, fin, días, partidas, descripción, fotos. |
+| `puntos.kmz` | Puntos de las fotos para Google Earth / QGIS. |
+
+Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
+
+## Campos de `manifiesto.json`
+
+- `proyecto`: obra, entidad, contratista, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
+- `partidas[]`: codigo, nombre.
+- `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
+- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello.
+
+Los mismos datos van DENTRO de cada JPEG: XMP (`dc:description` = descripción detallada; espacio `geofoto:` con UtmZone, UtmEasting, UtmNorthing, Partida, PartidaName, Ref, Sequence, Incident, IncidentPhase, IncidentStart, IncidentEnd…) y EXIF (GPS, DateTimeOriginal + OffsetTimeOriginal, ImageDescription, UserComment con el resumen en ASCII).
+
+## Instrucción lista para usar (copiar y pegar a la IA junto con `manifiesto.json` y las fotos de `para_ia/`)
+
+```
+Eres asistente de supervisión de obras públicas en el Perú. Redacta el PANEL FOTOGRÁFICO del informe mensual
+(valorización) de la obra «${p.nombre}» para el periodo «$periodo».
+
+Usa SOLO: (1) el archivo manifiesto.json adjunto y (2) el contenido visible de cada foto (archivo indicado en
+fotos[].archivos.para_ia o sin_etiqueta). NO inventes datos: si algo no consta en el manifiesto ni se ve en la foto,
+escribe «no consta». No cambies fechas, horas, coordenadas, códigos de partida ni números de foto.
+
+1. Una ficha por foto, en el orden de fotos[].n:
+   - N° de foto (codigo) y archivo.
+   - Partida: código y nombre (fotos[].partida); si es null, propone la partida más probable de partidas[] según lo que
+     se ve y márcala como «(sugerida)».
+   - Fecha y hora (fecha_hora) y ubicación: UTM zona/hemisferio, Este y Norte (WGS84), progresiva si existe.
+   - Descripción técnica detallada (3–6 líneas): qué trabajo se observa, elementos, materiales, equipos y personal
+     visibles, estado de avance y calidad/seguridad apreciables. Integra descripcion_corta y descripcion_detallada
+     del manifiesto (tienen prioridad sobre lo que interpretes de la imagen).
+2. Sección «Incidencias y retrasos del periodo»: por cada incidencias[]: ID, tipo, inicio, fin (o «en curso»),
+   días, partidas afectadas, descripción y las fotos de INICIO / SEGUIMIENTO / FIN que la documentan, con una breve
+   valoración del impacto en el avance. Si no hay incidencias, indícalo.
+3. Formato: título, datos de la obra (obra, entidad, contratista, CUI, ubicación, periodo), fichas numeradas y la
+   sección de incidencias. Español técnico, impersonal, sin adornos.
+```
+""".trimStart()
+    }
+}
