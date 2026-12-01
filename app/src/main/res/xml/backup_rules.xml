@@ -3,4 +3,6 @@
      Keystore de ESTE teléfono: en otro no servirían y no deben salir del dispositivo). -->
 <full-backup-content>
     <exclude domain="sharedpref" path="cloud_secrets.xml" />
+    <!-- Foto GPS: caché de teselas de OpenStreetMap (se vuelve a descargar si hace falta) -->
+    <exclude domain="file" path="geofoto/tiles/" />
 </full-backup-content>

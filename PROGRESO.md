@@ -371,3 +371,22 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   Notas: /tmp/claude-0/bench/notes_rendimiento.md. Falta: probar en móvil (tiempos reales por SoC, NNAPI/XNNPACK elegidos).
 - 2026-11-11: FUSIONADOS libre-fotos (zonas de imagen a mano, menos falsos positivos en zonas oscuras) y libre-rendimiento (Par, SocProfile, prioridad alta, vista rápida, OrtAccel NNAPI/XNNPACK, Ajustes › Rendimiento). Libre 1.5.0 (versionCode 6), release firmada, 718 tests OK. Falta probar en móvil (vista rápida, NNAPI, tiempos reales).
 - 2026-11-11: PinDesk (repo 1xmanMAX/pixpin_pro_android, commit 1f4a4ec en main, 0.205.1) ahora abre también com.scannerpromax.libre (antes solo buscaba com.scannerpromax). Falta: juntar main en restringida/play-store (bloqueado por permisos) y compilar su APK (el usuario lo hará).
+- 2026-12-01: FOTO GPS para el PANEL FOTOGRÁFICO DE LA OBRA (agente, rama `libre-geofoto` desde `libre`, subida; SIN fusionar).
+  La app NO genera el panel: recoge y etiqueta fotos por Proyecto/Obra (entidad, contratista, CUI, ubicación, logos,
+  partidas con código, periodos/valorizaciones) para que una IA externa lo redacte. Sello VISIBLE solo: mapa OSM con el
+  punto, «UTM 18L  E 279 123  N 8 664 321 WGS84», fecha y hora exactas (UTC−05:00), lugar (Geocoder o ubicación del
+  proyecto) y logo (opcional). Todo lo demás (N°, partida, descripción corta y detallada, progresiva, etiquetas,
+  incidencia + fase, rumbo, precisión…) SOLO en metadatos: XMP (dc:description + espacio geofoto:) y EXIF (GPS,
+  DateTimeOriginal+OffsetTime+SubSec, ImageDescription, UserComment, Artist/Copyright) + BD (filesDir/geofoto/proyectos/<pid>/db.json).
+  Cámara NATIVA del teléfono (ACTION_IMAGE_CAPTURE a FileProvider; HDR/noche/IA del fabricante), ráfaga, cámara
+  integrada solo de respaldo; hora EXIF de la cámara si es coherente; mejor posición entre la de abrir/volver/EXIF.
+  Original intacto (píxeles sin tocar) + copia con sello. Incidencias (lluvia, falta de material, paralización,
+  interferencia, accidente, otro) con inicio/fin/días y fotos INICIO/SEGUIMIENTO/FIN. Galería por proyecto con filtros
+  (periodo, partida, incidencia), edición de descripción/partida/refs y re-estampado. Exportar ZIP (periodo o rango;
+  con etiqueta / sin etiqueta / ambas): carpetas Fotos/<partida>/ e Incidencias/<ID tipo (inicio a fin)>/,
+  manifiesto.json (esquema escanerpromax.fotogps.manifiesto v1), LEEME_PARA_IA.md (estructura + instrucción para la
+  IA), indice.xlsx + indice_fotos.csv (UTF-8 BOM), incidencias.csv, puntos.kmz, para_ia/ (1600 px, metadatos incluidos).
+  UTM: Krüger 6.º orden; vs PROJ 9.8.1 error máx 0,049 mm (21 puntos: Perú zonas 17/18/19 y bordes, mundo, 32V/33X).
+  Permiso de ubicación solo en el canal libre (src/libre/AndroidManifest.xml; PlayPolicyTest). Entradas: menú ••• de
+  Inicio «Foto GPS (obras)» y «FOTO GPS» en el selector de modos de la cámara. Notas: /tmp/claude-0/bench/notes_geofoto.md.
+  Falta: probar en móvil (apps de cámara de varias marcas, GPS con la cámara en primer plano, brújula, Geocoder sin GMS).

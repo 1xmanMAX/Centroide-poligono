@@ -195,14 +195,16 @@ class GeoLocationTracker(private val context: Context) {
     /** Reinicia (tras conceder el permiso o activar la ubicación). */
     fun restart() { stop(); start() }
 
-    /** Posición para la foto: la actual o, si [allowLastKnown], la última conocida (con su antigüedad actualizada). */
+    /**
+     * Posición para la foto: la mejor reciente; si no, la última recibida en esta sesión (≤ 2 min); y solo con
+     * [allowLastKnown], la última conocida del sistema (marcada como tal, con su antigüedad real).
+     */
     fun fixForCapture(allowLastKnown: Boolean): GeoFix? {
-        val s = _state.value
-        s.fix?.let { f ->
-            val cur = pickBest()
-            return if (cur != null) toFix(cur, false).copy(satellitesUsed = f.satellitesUsed, satellitesVisible = f.satellitesVisible) else f
-        }
+        val st = _state.value
+        pickBest()?.let { return toFix(it, false) }
+        val recent = listOfNotNull(lastGps, lastNet).maxByOrNull { it.elapsedRealtimeNanos }
+        if (recent != null && (SystemClock.elapsedRealtimeNanos() - recent.elapsedRealtimeNanos) / 1_000_000 < 120_000) return toFix(recent, false)
         if (!allowLastKnown) return null
-        return s.lastKnown ?: lastGps?.let { toFix(it, true) } ?: lastNet?.let { toFix(it, true) }
+        return recent?.let { toFix(it, true) } ?: st.lastKnown
     }
 }

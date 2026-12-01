@@ -3,6 +3,7 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="cloud_secrets.xml" />
+        <exclude domain="file" path="geofoto/tiles/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="cloud_secrets.xml" />
