@@ -102,11 +102,11 @@ class GeoAndroidTest {
         val p = Proyecto("p", "Obra vial", logos = listOf("x"))
         for ((w, h) in listOf(640 to 480, 1200 to 1600, 4000 to 3000)) {
             val src = photo(w, h)
-            val (out, state) = StampRenderer.render(src, meta(), p, null, listOf(logo), tiles)
+            val (out, state) = StampRenderer.render(src, meta(), p, listOf(logo), tiles)
             val lay = StampRenderer.layout(w, h, p.stamp, true, 2f)
             assertEquals(MapState.OK, state)
             assertEquals(w, out.width); assertEquals(h, out.height)
-            // franja: ~27 % del lado corto
+            // franja: ~22 % del lado corto
             assertEquals(StampRenderer.BAND_UNITS / 100f * minOf(w, h), lay.band.height().toFloat(), 2f)
             // arriba la foto no cambia
             assertTrue(near(out.getPixel(5, 5), 200, 120, 60, 3))
@@ -122,8 +122,8 @@ class GeoAndroidTest {
             val l = lay.logo!!
             assertTrue(l.right <= w && l.left > m.right)
             assertTrue(near(out.getPixel(l.centerX(), l.centerY()), 255, 0, 0))
-            // texto legible: letra principal ≥ 2,9 % del lado corto (≥ 14 px en 480 px)
-            assertTrue(3.3f * u >= 14f)
+            // texto legible: letra principal ≥ 3,3 % del lado corto (≥ 15 px en 480 px)
+            assertTrue(3.3f * u >= 15f)
             // hay texto claro sobre el fondo oscuro de la franja
             var light = 0
             for (y in lay.text.top until lay.text.bottom step 2) for (x in lay.text.left until lay.text.right step 2) {
@@ -137,7 +137,7 @@ class GeoAndroidTest {
     @Test fun selloDebajoYSinConexion() {
         val src = photo(800, 600)
         val p = Proyecto("p", "Obra", stamp = StampConfig(placement = StampPlacement.BELOW))
-        val (out, state) = StampRenderer.render(src, meta(), p, null, emptyList(), TileSource { null })
+        val (out, state) = StampRenderer.render(src, meta(), p, emptyList(), TileSource { null })
         assertEquals(MapState.OFFLINE, state)
         val band = (StampRenderer.BAND_UNITS / 100f * 600).toInt()
         assertTrue(abs(600 + band - out.height) <= 1)
@@ -151,6 +151,12 @@ class GeoAndroidTest {
     // ------------------------------------------------------------------ almacén + cámara nativa + ZIP
 
     @Test fun camaraNativaAlmacenYZip() = runBlocking {
+        val prevTz = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("America/Lima")) // el teléfono está en Perú
+        try { almacenYZip() } finally { TimeZone.setDefault(prevTz) }
+    }
+
+    private suspend fun almacenYZip() {
         val ctx = ApplicationProvider.getApplicationContext<Application>()
         val store = GeoPhotoStore(ctx)
         store.tiles.offlineOnly = true // en los tests nunca se piden teselas a OSM
@@ -210,9 +216,7 @@ class GeoAndroidTest {
         val db = store.db(p.id)!!
         val nov = db.proyecto.periodos.single()
         val zipFile = tmp.newFile("x.zip")
-        val rows = zipFile.outputStream().use {
-            GeoExport.writeZip(db, ExportRange.of(nov), ExportVariant.BOTH, it, store::stampedFile, store::originalFile, lima, nowMs = ms(2026, 12, 5))
-        }
+        val rows = store.export(p.id, ExportRange.of(nov), ExportVariant.BOTH, paraIa = true, out = zipFile)
         assertEquals(2, rows.size) // la de diciembre queda fuera
         ZipFile(zipFile).use { z ->
             val names = z.entries().toList().map { it.name }
@@ -220,7 +224,31 @@ class GeoAndroidTest {
             assertTrue(names.toString(), names.contains(root + "Con etiqueta/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg"))
             assertTrue(names.toString(), names.contains(root + "Sin etiqueta/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg"))
             assertTrue(names.toString(), names.contains(root + "Con etiqueta/Incidencias/INC-001 Lluvia (2026-11-03 a 2026-11-05)/20261103_F0002_INC-001-INICIO.jpg"))
-            listOf("indice_fotos.csv", "incidencias.csv", "indice.xlsx", "puntos.kml", "LEEME.txt").forEach { assertTrue(it, names.contains(root + it)) }
+            listOf("indice_fotos.csv", "incidencias.csv", "indice.xlsx", "puntos.kmz", "manifiesto.json", "LEEME_PARA_IA.md", "para_ia/F0001.jpg", "para_ia/F0002.jpg")
+                .forEach { assertTrue(it, names.contains(root + it)) }
+            // copia para la IA: ≤ 1600 px y con los mismos metadatos
+            val ia = tmp.newFile("ia.jpg"); ia.writeBytes(z.getInputStream(z.getEntry(root + "para_ia/F0001.jpg")).readBytes())
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(ia.absolutePath, o)
+            assertEquals(1600, maxOf(o.outWidth, o.outHeight))
+            assertEquals("Descripción detallada nueva", GeoMetadata.readXmp(ia)!!.description)
+            assertEquals(-12.045667, ExifInterface(ia.absolutePath).latLong!![0], 1e-6)
+            // manifiesto
+            val man = kotlinx.serialization.json.Json.parseToJsonElement(String(z.getInputStream(z.getEntry(root + "manifiesto.json")).readBytes(), Charsets.UTF_8)) as kotlinx.serialization.json.JsonObject
+            assertEquals("1", man["schema_version"].toString())
+            val fotos = man["fotos"] as kotlinx.serialization.json.JsonArray
+            assertEquals(2, fotos.size)
+            val f1 = fotos[0].toString()
+            assertTrue(f1, f1.contains("\"descripcion_detallada\":\"Descripción detallada nueva\"") && f1.contains("\"utm_zona\":\"18L\"") &&
+                f1.contains("\"fecha_hora\":\"2026-11-03T10:00:05.000-05:00\"") && f1.contains("\"nombre\":\"Concreto en zapatas\"") &&
+                f1.contains("\"para_ia\":\"para_ia/F0001.jpg\""))
+            val incs = man["incidencias"].toString()
+            assertTrue(incs, incs.contains("\"id\":\"INC-001\"") && incs.contains("\"dias\":3") && incs.contains("\"fase\":\"INICIO\""))
+            val leeme = String(z.getInputStream(z.getEntry(root + "LEEME_PARA_IA.md")).readBytes(), Charsets.UTF_8)
+            assertTrue(leeme.contains("NO inventes datos") && leeme.contains("manifiesto.json"))
+            // KMZ = zip con doc.kml
+            val kmzF = tmp.newFile("p.kmz"); kmzF.writeBytes(z.getInputStream(z.getEntry(root + "puntos.kmz")).readBytes())
+            val kml = ZipFile(kmzF).use { k -> String(k.getInputStream(k.getEntry("doc.kml")).readBytes(), Charsets.UTF_8) }
             // los archivos van byte a byte (con metadatos)
             val e = z.getEntry(root + "Sin etiqueta/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg")
             assertTrue(z.getInputStream(e).readBytes().contentEquals(store.originalFile(edited).readBytes()))
@@ -230,7 +258,6 @@ class GeoAndroidTest {
             assertTrue(csv.contains("18L (18 Sur);278962.47;8667578.98"))
             val incCsv = String(z.getInputStream(z.getEntry(root + "incidencias.csv")).readBytes(), Charsets.UTF_8)
             assertTrue(incCsv, incCsv.contains("INC-001;Lluvia;2026-11-03;2026-11-05;3;Cerrada;02.01.03;Lluvia intensa;F0002 (INICIO)"))
-            val kml = String(z.getInputStream(z.getEntry(root + "puntos.kml")).readBytes(), Charsets.UTF_8)
             assertTrue(kml.contains("<coordinates>-77.0304440,-12.0456670,150.0</coordinates>"))
             // .xlsx válido: zip con hoja de fotos y la descripción en una celda
             val xlsx = tmp.newFile("i.xlsx"); xlsx.writeBytes(z.getInputStream(z.getEntry(root + "indice.xlsx")).readBytes())

@@ -48,24 +48,18 @@ data class Periodo(val id: String, val nombre: String, val desdeDia: Long, val h
     val hasta: LocalDate get() = LocalDate.ofEpochDay(hastaDia)
 }
 
-/** Qué datos se ven en el sello (configurable por proyecto). La descripción NUNCA se imprime: va en los metadatos. */
+/**
+ * Qué se ve en el sello (configurable por proyecto): SOLO mapa, coordenada UTM, fecha y hora, lugar y logo. Todo lo
+ * demás (proyecto, partida, N° de foto, incidencia, descripciones…) va únicamente en los metadatos y en la base de datos.
+ */
 @Serializable
 data class StampFields(
     val map: Boolean = true,
     val logos: Boolean = true,
-    val project: Boolean = true,
-    val entidad: Boolean = false,
-    val dateTime: Boolean = true,
     val utm: Boolean = true,
-    val latLon: Boolean = false,
-    val altitude: Boolean = false,
-    val accuracy: Boolean = true,
-    val heading: Boolean = false,
-    val photoNumber: Boolean = true,
-    val partida: Boolean = true,
-    val ref: Boolean = true,
-    val incident: Boolean = true,
-    val progresiva: Boolean = true,
+    val dateTime: Boolean = true,
+    /** Lugar: dirección del geocodificador o, si no hay, la ubicación del proyecto (distrito/provincia). */
+    val location: Boolean = true,
 )
 
 @Serializable enum class StampPlacement(val label: String) { OVERLAY("Sobre la foto (parte inferior)"), BELOW("Franja debajo de la foto") }
@@ -168,9 +162,9 @@ data class GeoPhotoMeta(
     /** Rumbo de la cámara (grados, 0 = norte geográfico) si había brújula. */
     val headingDeg: Float? = null,
     val partida: String? = null,
-    /** Referencia corta visible (código de actividad, frente, eje…). */
+    /** Descripción corta / referencia (frente, eje, elemento…): solo metadatos. */
     val ref: String = "",
-    /** Descripción detallada OCULTA: solo metadatos y base de datos, nunca en el sello. */
+    /** Descripción detallada: solo metadatos y base de datos, nunca en el sello. */
     val descripcion: String = "",
     val progresiva: String = "",
     val etiquetas: List<String> = emptyList(),

@@ -55,10 +55,50 @@ object GeoMetadata {
         inc?.let { i -> listOfNotNull(i.codigo, meta.fase?.label).joinToString(" ") },
     ).joinToString(" · ")
 
-    fun xmpFor(meta: GeoPhotoMeta, inc: Incidencia? = null): GeoXmp {
+    private fun isoDay(ms: Long, tz: TimeZone) = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }.format(Date(ms))
+
+    /** Campos adicionales `geofoto:` (para la IA que redacta el panel fotográfico). */
+    fun extraFor(meta: GeoPhotoMeta, inc: Incidencia?, p: Proyecto?): Map<String, String> {
+        val tz = TimeZone.getTimeZone(meta.timeZoneId)
+        val m = LinkedHashMap<String, String>()
+        fun put(k: String, v: Any?) { v?.toString()?.takeIf { it.isNotBlank() }?.let { m[k] = it } }
+        put("PhotoId", meta.id)
+        put("Sequence", meta.numero.takeIf { it > 0 })
+        put("PartidaName", p?.partida(meta.partida)?.nombre)
+        put("Entidad", p?.entidad); put("Contratista", p?.contratista); put("Cui", p?.cui); put("ProjectLocation", p?.ubicacion)
+        meta.fix?.let { f ->
+            put("Latitude", String.format(Locale.US, "%.7f", f.lat)); put("Longitude", String.format(Locale.US, "%.7f", f.lon))
+            put("Altitude", f.altitude?.let { String.format(Locale.US, "%.1f", it) })
+            put("LocationSource", f.provider + if (f.lastKnown) " (última conocida)" else "")
+            put("Satellites", f.satellitesUsed)
+        }
+        put("HeadingDeg", meta.headingDeg?.let { String.format(Locale.US, "%.0f", it) })
+        put("CameraSource", meta.fuente.name)
+        if (inc != null) {
+            put("IncidentId", inc.codigo); put("IncidentType", inc.tipo.label)
+            put("IncidentStart", isoDay(inc.inicioMs, tz)); put("IncidentEnd", inc.finMs?.let { isoDay(it, tz) } ?: "en curso")
+            put("IncidentPartidas", inc.partidas.joinToString(", ")); put("IncidentDescription", inc.descripcion)
+        }
+        return m
+    }
+
+    /** Resumen compacto para el UserComment del EXIF (ASCII). */
+    fun userComment(meta: GeoPhotoMeta, inc: Incidencia?, p: Proyecto?): String = listOfNotNull(
+        meta.project.takeIf { it.isNotBlank() }?.let { "Proyecto: $it" },
+        meta.codigo.takeIf { meta.numero > 0 }?.let { "Foto: $it" },
+        meta.partida?.takeIf { it.isNotBlank() }?.let { "Partida: " + (p?.partida(it)?.etiqueta ?: it) },
+        meta.ref.takeIf { it.isNotBlank() }?.let { "Ref: $it" },
+        meta.progresiva.takeIf { it.isNotBlank() }?.let { "Progresiva: $it" },
+        inc?.let { "Incidencia: ${it.codigo} ${it.tipo.label}" + (meta.fase?.let { f -> " ${f.label}" } ?: "") },
+        meta.descripcion.takeIf { it.isNotBlank() }?.let { "Descripcion: $it" },
+        meta.etiquetas.takeIf { it.isNotEmpty() }?.let { "Etiquetas: " + it.joinToString(", ") },
+    ).joinToString(" | ")
+
+    fun xmpFor(meta: GeoPhotoMeta, inc: Incidencia? = null, p: Proyecto? = null): GeoXmp {
         val tz = TimeZone.getTimeZone(meta.timeZoneId)
         val u = meta.fix?.utm
         return GeoXmp(
+            extra = extraFor(meta, inc, p),
             title = title(meta, inc).ifBlank { meta.project },
             description = meta.descripcion,
             credit = meta.institution,
@@ -88,7 +128,7 @@ object GeoMetadata {
      * Escribe EXIF + XMP en [file] (JPEG). [cameraSource] = JPEG del que copiar las etiquetas de cámara (el original
      * cuando [file] es la versión con sello, recodificada).
      */
-    fun write(file: File, meta: GeoPhotoMeta, inc: Incidencia? = null, cameraSource: File? = null, normalizeOrientation: Boolean = cameraSource != null) {
+    fun write(file: File, meta: GeoPhotoMeta, inc: Incidencia? = null, p: Proyecto? = null, cameraSource: File? = null, normalizeOrientation: Boolean = cameraSource != null) {
         val exif = ExifInterface(file.absolutePath)
         cameraSource?.takeIf { it.isFile && it != file }?.let { src ->
             runCatching {
@@ -110,10 +150,10 @@ object GeoMetadata {
         exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, subSec)
         exif.setAttribute(ExifInterface.TAG_SOFTWARE, SOFTWARE)
 
-        // ImageDescription = referencias (N°, partida, ref); UserComment = descripción detallada oculta + proyecto
+        // ImageDescription = referencias (N°, partida, ref); UserComment = todo lo de la obra (descripciones incluidas)
         val desc = ascii(title(meta, inc))
         exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, desc.ifEmpty { null })
-        val comment = listOf(meta.descripcion, meta.project).filter { it.isNotBlank() }.joinToString(" | ")
+        val comment = userComment(meta, inc, p)
         // UserComment: código de juego de caracteres de 8 bytes + texto (ASCII)
         exif.setAttribute(ExifInterface.TAG_USER_COMMENT, if (comment.isBlank()) null else "ASCII\u0000\u0000\u0000" + ascii(comment))
         if (meta.institution.isNotBlank()) {
@@ -145,7 +185,28 @@ object GeoMetadata {
         // la versión con sello se dibuja ya derecha; el original conserva la orientación que puso la cámara
         if (normalizeOrientation) exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
         exif.saveAttributes()
-        writeXmp(file, Xmp.build(xmpFor(meta, inc)))
+        writeXmp(file, Xmp.build(xmpFor(meta, inc, p)))
+    }
+
+    private val COPY_TAGS = CAMERA_TAGS + listOf(
+        ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_DATETIME,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED, ExifInterface.TAG_OFFSET_TIME,
+        ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_IMAGE_DESCRIPTION, ExifInterface.TAG_USER_COMMENT, ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT,
+        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_GPS_DATESTAMP, ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_MAP_DATUM, ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_H_POSITIONING_ERROR,
+        ExifInterface.TAG_GPS_SATELLITES, ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+    )
+
+    /** Copia EXIF (sin orientación: [dst] ya está derecho) y XMP de [src] a [dst] (copias reducidas). */
+    fun copyMetadata(src: File, dst: File) {
+        val o = ExifInterface(src.absolutePath)
+        val e = ExifInterface(dst.absolutePath)
+        for (t in COPY_TAGS) o.getAttribute(t)?.let { e.setAttribute(t, it) }
+        e.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+        e.saveAttributes()
+        JpegXmp.read(src.readBytes())?.let { writeXmp(dst, it) }
     }
 
     fun writeXmp(file: File, xmp: String) {

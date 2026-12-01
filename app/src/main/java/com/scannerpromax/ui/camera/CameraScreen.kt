@@ -217,6 +217,8 @@ fun CameraScreen(
     mode: ScanMode,
     onFinished: (docId: String) -> Unit,
     onBack: () -> Unit,
+    /** «FOTO GPS» en el selector de modos (null = no se muestra). */
+    onGeoPhoto: (() -> Unit)? = null,
     /**
      * Una sola captura (integración con otras apps que piden una imagen): tras la primera foto se termina sola y
      * pasa a la revisión. En DNI espera al reverso (o a "Omitir").
@@ -269,7 +271,7 @@ fun CameraScreen(
     }
 
     if (granted) {
-        CameraContent(container, docId, mode, onFinished, onBack, singleShot, doneLabel, onOpenBatch, replacePageId)
+        CameraContent(container, docId, mode, onFinished, onBack, singleShot, doneLabel, onOpenBatch, replacePageId, onGeoPhoto)
     } else {
         PermissionScreen(
             permanentlyDenied = permanentlyDenied,
@@ -322,6 +324,7 @@ private fun CameraContent(
     doneLabel: String? = null,
     onOpenBatch: ((String) -> Unit)? = null,
     replacePageId: String? = null,
+    onGeoPhoto: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -970,7 +973,7 @@ private fun CameraContent(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            ModeTextSelector(selected = mode, onSelect = { changeMode(it) })
+            ModeTextSelector(selected = mode, onSelect = { changeMode(it) }, onGeoPhoto = onGeoPhoto)
             Spacer(Modifier.height(8.dp))
             CameraBottomRow(
                 gallery = {

@@ -35,7 +35,7 @@ data class StampLayout(
  * así se lee igual en 640×480 que en 50 MP.
  */
 object StampRenderer {
-    const val BAND_UNITS = 27f
+    const val BAND_UNITS = 22f
     const val PAD_UNITS = 1.6f
 
     fun dateTimeText(ms: Long, tzId: String): String {
@@ -52,45 +52,21 @@ object StampRenderer {
     }
 
     /**
-     * Líneas de texto según los campos activados (sin Android: probado en la JVM). Solo REFERENCIAS: la descripción
-     * detallada de la foto ([GeoPhotoMeta.descripcion]) jamás se imprime.
+     * Líneas de texto del sello (sin Android: probado en la JVM): fecha y hora, UTM y lugar. Nada más: la información
+     * de la obra (partida, N°, incidencia, descripciones) va solo en los metadatos.
      */
-    fun lines(meta: GeoPhotoMeta, p: Proyecto?, inc: Incidencia?, cfg: StampConfig = p?.stamp ?: StampConfig()): List<StampLine> {
+    fun lines(meta: GeoPhotoMeta, p: Proyecto?, cfg: StampConfig = p?.stamp ?: StampConfig()): List<StampLine> {
         val f = cfg.fields
         val out = ArrayList<StampLine>()
-        val head = listOfNotNull(
-            p?.nombre?.takeIf { f.project && it.isNotBlank() },
-            p?.entidad?.takeIf { f.entidad && it.isNotBlank() },
-        ).joinToString(" · ")
-        if (head.isNotEmpty()) out += StampLine(head, 3.0f, bold = true, accent = true)
-        val refs = listOfNotNull(
-            meta.codigo.takeIf { f.photoNumber && meta.numero > 0 }?.let { "Foto $it" },
-            meta.partida?.takeIf { f.partida && it.isNotBlank() }?.let { "Partida $it" },
-            meta.ref.takeIf { f.ref && it.isNotBlank() },
-            meta.progresiva.takeIf { f.progresiva && it.isNotBlank() }?.let { "Prog. $it" },
-        ).joinToString(" · ")
-        if (refs.isNotEmpty()) out += StampLine(refs, 2.9f, bold = true)
-        if (inc != null && f.incident) {
-            out += StampLine(listOfNotNull(inc.codigo, inc.tipo.label, meta.fase?.label).joinToString(" · "), 2.9f, bold = true, accent = true)
-        }
-        if (f.dateTime) out += StampLine(dateTimeText(meta.captureTimeMs, meta.timeZoneId), 2.9f, bold = true)
+        if (f.dateTime) out += StampLine(dateTimeText(meta.captureTimeMs, meta.timeZoneId), 3.3f, bold = true)
         val fix = meta.fix
-        if (fix == null) {
-            out += StampLine("Sin ubicación GPS", 3.2f, bold = true)
-        } else {
-            if (f.utm) out += StampLine(fix.utm.stampLine() + "  WGS84", 3.3f, bold = true)
-            if (f.latLon) out += StampLine(
-                "Lat ${LatLonFormat.decimal(fix.lat)}  Lon ${LatLonFormat.decimal(fix.lon)}  " +
-                    "(${LatLonFormat.dms(fix.lat, true)} ${LatLonFormat.dms(fix.lon, false)})",
-                2.4f,
-            )
-            val extra = listOfNotNull(
-                fix.altitude?.takeIf { f.altitude }?.let { "Alt. ${it.roundToInt()} m" },
-                fix.accuracyM?.takeIf { f.accuracy }?.let { "Precisión ±${max(1, it.roundToInt())} m" },
-                meta.headingDeg?.takeIf { f.heading }?.let { "Rumbo ${((it % 360 + 360) % 360).roundToInt()}° ${cardinal(it)}" },
-                "Última ubicación conocida".takeIf { fix.lastKnown },
-            ).joinToString(" · ")
-            if (extra.isNotEmpty()) out += StampLine(extra, 2.4f)
+        if (f.utm) {
+            out += if (fix == null) StampLine("Sin ubicación GPS", 3.6f, bold = true, accent = true)
+            else StampLine(fix.utm.stampLine() + "  WGS84", 3.6f, bold = true, accent = true)
+        }
+        if (f.location) {
+            val place = meta.address?.takeIf { it.isNotBlank() } ?: p?.ubicacion?.takeIf { it.isNotBlank() }
+            if (place != null) out += StampLine(place, 3.0f, maxLines = 2)
         }
         return out
     }
@@ -137,7 +113,6 @@ object StampRenderer {
         photo: Bitmap,
         meta: GeoPhotoMeta,
         p: Proyecto?,
-        inc: Incidencia?,
         logos: List<Bitmap>,
         mapSource: TileSource?,
     ): Pair<Bitmap, MapState> {
@@ -173,7 +148,7 @@ object StampRenderer {
                 x += lw + LOGO_GAP * hh
             }
         }
-        drawText(c, lines(meta, p, inc, cfg), lay, theme)
+        drawText(c, lines(meta, p, cfg), lay, theme)
         return out to mapState
     }
 

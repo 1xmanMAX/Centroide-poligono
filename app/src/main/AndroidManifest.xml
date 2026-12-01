@@ -14,6 +14,13 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <!-- Foto GPS: encontrar la app de cámara del teléfono (ACTION_IMAGE_CAPTURE) en Android 11+ -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
+
     <application
         android:name=".ScannerApp"
         android:allowBackup="true"

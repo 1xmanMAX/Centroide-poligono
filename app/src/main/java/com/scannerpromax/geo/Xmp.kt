@@ -28,6 +28,8 @@ data class GeoXmp(
     val gnssTime: String = "",
     val address: String = "",
     val mapState: String = "",
+    /** Más campos `geofoto:<Clave>` (Sequence, PartidaName, IncidentStart…), en orden. */
+    val extra: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -37,6 +39,10 @@ data class GeoXmp(
  */
 object Xmp {
     const val NS_GEOFOTO = "https://scannerpromax.app/ns/geofoto/1.0/"
+    private val KNOWN = setOf(
+        "UtmZone", "UtmEasting", "UtmNorthing", "Datum", "HorizontalAccuracy", "Project", "PhotoNumber", "Partida", "Ref",
+        "Progresiva", "Incident", "IncidentPhase", "Tags", "DetailedDescription", "CaptureTime", "GnssTime", "Address", "MapState",
+    )
 
     private fun esc(s: String): String = buildString(s.length) {
         for (c in s) when (c) {
@@ -88,6 +94,7 @@ object Xmp {
             append(el("geofoto:GnssTime", x.gnssTime))
             append(el("geofoto:Address", x.address))
             append(el("geofoto:MapState", x.mapState))
+            for ((k, v) in x.extra) if (k.matches(Regex("[A-Za-z][A-Za-z0-9]*")) && k !in KNOWN) append(el("geofoto:$k", v))
             append("  </rdf:Description>\n")
             append(" </rdf:RDF>\n")
             append("</x:xmpmeta>\n")
@@ -132,6 +139,8 @@ object Xmp {
             gnssTime = el("geofoto:GnssTime"),
             address = el("geofoto:Address"),
             mapState = el("geofoto:MapState"),
+            extra = Regex("<geofoto:([A-Za-z0-9]+)>(.*?)</geofoto:\\1>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
+                .filter { it.groupValues[1] !in KNOWN }.associate { it.groupValues[1] to unesc(it.groupValues[2]) },
         )
     }
 }

@@ -103,6 +103,8 @@ fun HomeScreen(
     onCompressPdf: () -> Unit,
     onSettings: () -> Unit,
     onAlbums: () -> Unit = {},
+    /** «Foto GPS» (fotos georreferenciadas de obra; solo canal libre). null = sin entrada. */
+    onGeoPhoto: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -226,6 +228,7 @@ fun HomeScreen(
             onSettings = onSettings,
             snackbar = snackbar,
             onAlbums = onAlbums,
+            onGeoPhoto = onGeoPhoto,
         )
         ProgressHud(
             visible = busyMessage != null,
@@ -287,6 +290,7 @@ internal fun HomeContent(
     folder: String? = null,
     onFolderChange: (String?) -> Unit = {},
     onAlbums: () -> Unit = {},
+    onGeoPhoto: (() -> Unit)? = null,
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
@@ -296,7 +300,7 @@ internal fun HomeContent(
     val totalPages = remember(documents) { documents.sumOf { it.pages.size } }
     val searching = query.isNotBlank()
 
-    val menuGroups = homeMenuGroups(gridMode, onToggleGrid, onPickImages, onCompressPdf, onSettings, onAlbums)
+    val menuGroups = homeMenuGroups(gridMode, onToggleGrid, onPickImages, onCompressPdf, onSettings, onAlbums, onGeoPhoto)
 
     Box(
         Modifier
@@ -463,6 +467,7 @@ internal fun homeMenuGroups(
     onCompressPdf: () -> Unit,
     onSettings: () -> Unit,
     onAlbums: () -> Unit = {},
+    onGeoPhoto: (() -> Unit)? = null,
 ): List<List<MoreMenuItem>> = listOf(
     listOf(
         if (gridMode) MoreMenuItem("Ver como lista", AppIcons.List, onClick = onToggleGrid)
@@ -472,7 +477,7 @@ internal fun homeMenuGroups(
         MoreMenuItem("Importar fotos", AppIcons.ImportPhotos, onClick = onPickImages),
         MoreMenuItem("Comprimir PDF", AppIcons.Compress, onClick = onCompressPdf),
         MoreMenuItem("Álbum / Diseño libre", AppIcons.Grid, onClick = onAlbums),
-    ),
+    ) + listOfNotNull(onGeoPhoto?.let { MoreMenuItem("Foto GPS (obras)", AppIcons.Camera, onClick = it) }),
     listOf(MoreMenuItem("Ajustes", AppIcons.Settings, onClick = onSettings)),
 )
 

@@ -23,8 +23,15 @@ data class ExportRange(val nombre: String, val desdeDia: Long, val hastaDia: Lon
     }
 }
 
-/** Fila del índice (una por foto exportada). */
-data class IndexRow(val meta: GeoPhotoMeta, val path: String, val inc: Incidencia?)
+/** Fila del índice (una por foto exportada): rutas dentro de la carpeta raíz del ZIP. */
+data class IndexRow(
+    val meta: GeoPhotoMeta,
+    val path: String,
+    val inc: Incidencia?,
+    val stampedPath: String? = null,
+    val originalPath: String? = null,
+    val aiPath: String? = null,
+)
 
 /**
  * ZIP de un proyecto y periodo para el panel fotográfico del informe mensual: fotos por partida e incidencia (con y/o
@@ -78,6 +85,9 @@ object GeoExport {
         original: (GeoPhotoMeta) -> File?,
         zone: ZoneId = ZoneId.systemDefault(),
         nowMs: Long = System.currentTimeMillis(),
+        /** Copia reducida para la IA (src → dst, conservando metadatos); null = sin carpeta para_ia/. */
+        reduceForAi: ((File, File) -> Boolean)? = null,
+        tmpDir: File? = null,
     ): List<IndexRow> {
         val p = db.proyecto
         val photos = photosIn(db, range, zone)
@@ -103,28 +113,47 @@ object GeoExport {
             for (m in photos) {
                 val inc = m.incidenciaId?.let { incById[it] }
                 var first: String? = null
+                var stampedPath: String? = null
+                var originalPath: String? = null
                 for ((prefix, isStamped) in variants) {
                     val f = (if (isStamped) stamped(m) else original(m))?.takeIf { it.isFile } ?: continue
                     var path = "$rootName/$prefix${folderOf(m, p, inc, zone)}/${fileName(m, inc)}"
                     var k = 2
                     while (!used.add(path)) path = "$rootName/$prefix${folderOf(m, p, inc, zone)}/${fileName(m, inc, "_$k")}".also { k++ }
                     putFile(path, f)
-                    if (first == null) first = path.removePrefix("$rootName/")
+                    val rel = path.removePrefix("$rootName/")
+                    if (first == null) first = rel
+                    if (isStamped) stampedPath = rel else originalPath = rel
                 }
-                if (first != null) rows += IndexRow(m, first, inc)
+                // copia reducida para la IA: del original (la imagen sin franja) o, si no hay, de la etiquetada
+                var aiPath: String? = null
+                if (first != null && reduceForAi != null && tmpDir != null) {
+                    val src = original(m)?.takeIf { it.isFile } ?: stamped(m)?.takeIf { it.isFile }
+                    if (src != null) {
+                        val t = File(tmpDir, "ia_${m.id}.jpg")
+                        if (runCatching { reduceForAi(src, t) }.getOrDefault(false) && t.isFile) {
+                            val rel = "para_ia/${m.codigo}.jpg"
+                            putFile("$rootName/$rel", t)
+                            aiPath = rel
+                        }
+                        t.delete()
+                    }
+                }
+                if (first != null) rows += IndexRow(m, first, inc, stampedPath, originalPath, aiPath)
             }
             val fotosSheet = indexTable(rows, p)
             val incSheet = incidentTable(incs, db.fotos, nowMs, zone)
             put("$rootName/indice_fotos.csv", csv(fotosSheet))
             put("$rootName/incidencias.csv", csv(incSheet))
             put("$rootName/indice.xlsx", Xlsx.build(listOf("Fotos" to fotosSheet, "Incidencias" to incSheet)))
-            put("$rootName/puntos.kml", kml(p, rows).toByteArray(Charsets.UTF_8))
-            put("$rootName/LEEME.txt", readme(p, range, variant, rows.size, incs.size, nowMs).toByteArray(Charsets.UTF_8))
+            put("$rootName/puntos.kmz", kmz(kml(p, rows)))
+            put("$rootName/manifiesto.json", GeoManifest.build(db, range, variant, rows, incs, nowMs, zone).toByteArray(Charsets.UTF_8))
+            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, range, variant, rows.size, incs.size, reduceForAi != null, nowMs).toByteArray(Charsets.UTF_8))
         }
         return rows
     }
 
-    private fun fmtTime(m: GeoPhotoMeta): String {
+    internal fun fmtTime(m: GeoPhotoMeta): String {
         val tz = TimeZone.getTimeZone(m.timeZoneId)
         return SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.US).apply { timeZone = tz }.format(Date(m.captureTimeMs)) +
             " UTC" + GeoMetadata.offsetString(tz.getOffset(m.captureTimeMs) / 60_000)
@@ -195,17 +224,11 @@ object GeoExport {
         append("</Document>\n</kml>\n")
     }
 
-    private fun readme(p: Proyecto, r: ExportRange, v: ExportVariant, n: Int, ni: Int, nowMs: Long): String = buildString {
-        appendLine("Proyecto: ${p.nombre}")
-        if (p.cui.isNotBlank()) appendLine("CUI: ${p.cui}")
-        if (p.entidad.isNotBlank()) appendLine("Entidad: ${p.entidad}")
-        if (p.contratista.isNotBlank()) appendLine("Contratista: ${p.contratista}")
-        if (p.ubicacion.isNotBlank()) appendLine("Ubicación: ${p.ubicacion}")
-        appendLine("Periodo: ${r.nombre}" + if (r != ExportRange.ALL) " (${LocalDate.ofEpochDay(r.desdeDia)} a ${LocalDate.ofEpochDay(r.hastaDia)})" else "")
-        appendLine("Fotos: $n (${v.label.lowercase()}) · Incidencias: $ni")
-        appendLine("Coordenadas: UTM WGS84 (zona y hemisferio en el índice). PSAD56 no soportado.")
-        appendLine("Los archivos conservan sus metadatos EXIF y XMP (descripción detallada incluida).")
-        appendLine("Generado: ${SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(nowMs))} con ESCÁNER PRO MAX (Foto GPS).")
+    /** KMZ = ZIP con doc.kml. */
+    fun kmz(kml: String): ByteArray {
+        val bos = java.io.ByteArrayOutputStream()
+        ZipOutputStream(bos).use { z -> z.putNextEntry(ZipEntry("doc.kml")); z.write(kml.toByteArray(Charsets.UTF_8)); z.closeEntry() }
+        return bos.toByteArray()
     }
 }
 

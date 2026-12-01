@@ -234,9 +234,9 @@ class GeoPhotoStore(private val context: Context) {
         val m = db.fotos.firstOrNull { it.id == fid } ?: return@withContext
         val inc = db.incidencias.firstOrNull { it.id == m.incidenciaId }
         val orig = originalFile(m)
-        if (orig.isFile) GeoMetadata.write(orig, m, inc, normalizeOrientation = false)
+        if (orig.isFile) GeoMetadata.write(orig, m, inc, db.proyecto, normalizeOrientation = false)
         val st = stampedFile(m)
-        if (st.isFile) GeoMetadata.write(st, m, inc, cameraSource = orig.takeIf { it.isFile })
+        if (st.isFile) GeoMetadata.write(st, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
     }
 
     /** Dibuja el sello desde el original (ajustes y datos actuales; con mapa si ahora hay conexión). */
@@ -249,7 +249,7 @@ class GeoPhotoStore(private val context: Context) {
         val photo = BitmapIO.decode(orig.absolutePath, 24_000_000)
         val logos = loadLogos(p)
         val (out, mapState) = try {
-            StampRenderer.render(photo, m, p, inc, logos, tiles)
+            StampRenderer.render(photo, m, p, logos, tiles)
         } finally {
             photo.recycle(); logos.forEach { it.recycle() }
         }
@@ -259,9 +259,9 @@ class GeoPhotoStore(private val context: Context) {
         try {
             tmp.outputStream().buffered(64 * 1024).use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         } finally { out.recycle() }
-        GeoMetadata.write(tmp, m, inc, cameraSource = orig)
+        GeoMetadata.write(tmp, m, inc, p, cameraSource = orig)
         if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
-        GeoMetadata.write(orig, m, inc, normalizeOrientation = false)
+        GeoMetadata.write(orig, m, inc, p, normalizeOrientation = false)
         val fm = m
         edit(pid) { d -> d.copy(fotos = d.fotos.map { if (it.id == fid) fm else it }) }
         fm
@@ -279,6 +279,33 @@ class GeoPhotoStore(private val context: Context) {
             if (runCatching { restamp(db.proyecto.id, m.id) }.getOrNull()?.mapState == MapState.OK) n++
         }
         return n
+    }
+
+    /**
+     * Copia reducida para la IA: lado largo ≤ [maxSide], JPEG 85, con el EXIF (GPS, fechas, descripciones) y el XMP
+     * del archivo de origen.
+     */
+    fun reduceForAi(src: File, dst: File, maxSide: Int = 1600): Boolean {
+        val bmp = BitmapIO.decodeThumbnail(src.absolutePath, maxSide)
+        try {
+            dst.outputStream().buffered().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        } finally { bmp.recycle() }
+        GeoMetadata.copyMetadata(src, dst)
+        return true
+    }
+
+    /** ZIP de exportación del proyecto [pid] en [out] (ver [GeoExport]). */
+    suspend fun export(pid: String, range: ExportRange, variant: ExportVariant, paraIa: Boolean, out: File): List<IndexRow> = withContext(Dispatchers.IO) {
+        val db = db(pid) ?: throw IllegalStateException("Proyecto inexistente")
+        val tmp = File(context.cacheDir, "geo_export_tmp").apply { deleteRecursively(); mkdirs() }
+        try {
+            out.outputStream().use { o ->
+                GeoExport.writeZip(
+                    db, range, variant, o, ::stampedFile, ::originalFile,
+                    reduceForAi = if (paraIa) { a, b -> reduceForAi(a, b) } else null, tmpDir = tmp,
+                )
+            }
+        } finally { tmp.deleteRecursively() }
     }
 
     companion object {

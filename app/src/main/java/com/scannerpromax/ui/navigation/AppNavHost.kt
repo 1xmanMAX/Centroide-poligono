@@ -39,6 +39,7 @@ import androidx.navigation.navArgument
 import com.scannerpromax.di.AppContainer
 import com.scannerpromax.domain.ScanMode
 import com.scannerpromax.ui.album.albumGraph
+import com.scannerpromax.ui.geo.geoGraph
 import com.scannerpromax.ui.camera.CameraScreen
 import com.scannerpromax.ui.components.ProgressHud
 import com.scannerpromax.ui.editor.EditorScreen
@@ -194,10 +195,14 @@ fun AppNavHost(
                     },
                     onSettings = { entry.ifActive(nav) { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } } },
                     onAlbums = { entry.ifActive(nav) { nav.navigate(Routes.ALBUMS) { launchSingleTop = true } } },
+                    onGeoPhoto = if (com.scannerpromax.geo.GeoPhotoStore.enabled) {
+                        { entry.ifActive(nav) { nav.navigate(Routes.GEO) { launchSingleTop = true } } }
+                    } else null,
                 )
             }
 
             albumGraph(container, nav)
+            if (com.scannerpromax.geo.GeoPhotoStore.enabled) geoGraph(container, nav)
 
             composable(
                 Routes.CAMERA,
@@ -237,6 +242,9 @@ fun AppNavHost(
                         ) nav.finishCamera(entry, finishedId)
                     },
                     onBack = { entry.ifActive(nav) { nav.popBackStack() } },
+                    onGeoPhoto = if (com.scannerpromax.geo.GeoPhotoStore.enabled && replace == null) {
+                        { entry.ifActive(nav) { nav.navigate(Routes.GEO) { launchSingleTop = true } } }
+                    } else null,
                 )
             }
 

@@ -146,23 +146,20 @@ class GeoPureTest {
         progresiva = "0+120", incidenciaId = "i", fase = FaseIncidencia.INICIO,
     )
 
-    @Test fun selloSoloReferenciasNuncaLaDescripcion() {
-        val p = Proyecto("p", "Mejoramiento Jr. Lima", entidad = "Municipalidad de Lima")
-        val inc = Incidencia("i", 1, TipoIncidencia.LLUVIA, inicioMs = ms(2026, 11, 3))
+    @Test fun selloSoloMapaUtmFechaYLugar() {
+        val p = Proyecto("p", "Mejoramiento Jr. Lima", entidad = "Municipalidad de Lima", ubicacion = "Cercado de Lima, Lima")
         val secret = "DESCRIPCION-OCULTA-123"
-        val text = StampRenderer.lines(meta(secret), p, inc).joinToString("\n") { it.text }
-        assertFalse(text.contains(secret))
-        assertTrue(text.contains("Mejoramiento Jr. Lima"))
-        assertTrue(text.contains("Foto F0012 · Partida 02.01.03 · Eje A-3 · Prog. 0+120"))
-        assertTrue(text.contains("INC-001 · Lluvia · INICIO"))
-        assertTrue(text.contains("03/11/2026 10:00:00 (UTC−05:00)"))
-        assertTrue(text.contains("UTM 18L  E 278 962  N 8 667 579  WGS84"))
-        assertTrue(text.contains("Precisión ±4 m"))
-        // campos configurables por proyecto
-        val off = p.copy(stamp = StampConfig(fields = StampFields(partida = false, ref = false, photoNumber = false, progresiva = false, incident = false, project = false, utm = false)))
-        val t2 = StampRenderer.lines(meta(secret), off, inc).joinToString("\n") { it.text }
-        assertFalse(t2.contains("Partida")); assertFalse(t2.contains("INC-001")); assertFalse(t2.contains("UTM")); assertFalse(t2.contains("Mejoramiento"))
-        assertTrue(t2.contains("03/11/2026"))
+        val lines = StampRenderer.lines(meta(secret), p)
+        val text = lines.joinToString("\n") { it.text }
+        assertEquals(listOf("03/11/2026 10:00:00 (UTC−05:00)", "UTM 18L  E 278 962  N 8 667 579  WGS84", "Cercado de Lima, Lima"), lines.map { it.text })
+        // nada de la obra en la foto: ni descripción, ni proyecto, ni partida, ni N°, ni incidencia, ni progresiva
+        for (hidden in listOf(secret, "Mejoramiento", "02.01.03", "F0012", "INC-", "Eje A-3", "0+120", "Municipalidad")) assertFalse(hidden, text.contains(hidden))
+        // con dirección del geocodificador, se usa esa
+        assertEquals("Jr. de la Unión 300, Lima", StampRenderer.lines(meta(secret).copy(address = "Jr. de la Unión 300, Lima"), p).last().text)
+        // campos configurables
+        val off = p.copy(stamp = StampConfig(fields = StampFields(utm = false, location = false)))
+        assertEquals(listOf("03/11/2026 10:00:00 (UTC−05:00)"), StampRenderer.lines(meta(secret), off).map { it.text })
+        assertEquals("Sin ubicación GPS", StampRenderer.lines(meta(secret).copy(fix = null), null)[1].text)
         assertEquals("SO", StampRenderer.cardinal(225f)); assertEquals("N", StampRenderer.cardinal(359f))
     }
 
@@ -174,5 +171,14 @@ class GeoPureTest {
         assertEquals("18L (18 Sur)", x.utmZone)
         assertEquals("Descripcion detallada n", GeoMetadata.ascii("Descripción detallada ñ"))
         assertNotNull(x.utmEasting)
+        val p = Proyecto("p", "Obra", cui = "2501234", partidas = listOf(Partida("02.01.03", "Concreto en zapatas")))
+        val full = GeoMetadata.xmpFor(meta("d"), inc.copy(partidas = listOf("02.01.03"), descripcion = "Lluvia"), p)
+        assertEquals("Concreto en zapatas", full.extra["PartidaName"]); assertEquals("12", full.extra["Sequence"])
+        assertEquals("2026-11-03", full.extra["IncidentStart"]); assertEquals("en curso", full.extra["IncidentEnd"])
+        assertEquals("2501234", full.extra["Cui"])
+        // el mapa extra sobrevive a la ida y vuelta del XMP
+        assertEquals(full.extra, Xmp.parse(Xmp.build(full)).extra)
+        val uc = GeoMetadata.userComment(meta("Detalle"), inc, p)
+        assertTrue(uc, uc.contains("Partida: 02.01.03 Concreto en zapatas") && uc.contains("Incidencia: INC-001 Lluvia INICIO") && uc.contains("Descripcion: Detalle"))
     }
 }
