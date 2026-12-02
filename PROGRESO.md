@@ -394,3 +394,4 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   Inicio «Foto GPS (obras)» y «FOTO GPS» en el selector de modos de la cámara. Notas: /tmp/claude-0/bench/notes_geofoto.md.
   Falta: probar en móvil (apps de cámara de varias marcas, GPS con la cámara en primer plano, brújula, Geocoder sin GMS).
 - 2026-12-01: FUSIONADO libre-geofoto (Foto GPS: proyectos, cámara nativa, sello mapa+UTM+fecha/hora+lugar+logo, metadatos XMP/EXIF, incidencias, ZIP para IA). Libre 1.6.0 (versionCode 7), release firmada, 737 tests OK. Falta probar en móvil.
+- 2026-12-02: EN CURSO libre-geofoto2 (agente): botón «Foto GPS» junto a Escanear en Inicio → elegir proyecto → cámara propia (CameraX con extensiones del fabricante) con botones «Todo normal»/«Hay un problema», varias fotos y «Siguiente» → un formulario para todo el lote; opción «Usar la cámara del teléfono».
