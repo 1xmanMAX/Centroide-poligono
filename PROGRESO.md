@@ -432,3 +432,4 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   - Tests: geo/GeoStampOverlayTest (tamaño igual, nada fuera del sello, contraste blanco/negro/cielo/recargado, interruptores,
     esquinas), geo/GeoProjectEditTest (ida y vuelta, logo versionado, volver a estampar con original byte a byte igual, fotos
     antiguas, partidas renombrar/borrar, periodos, recorte); GeoDarkThemeTest (+chips frecuentes, aviso de re-estampado).
+- 2026-12-02: FUSIONADO libre-geofoto3 (Configurar proyecto: datos, logo versionado y recorte, sello por proyecto, partidas, periodos, archivar/eliminar, re-estampar opcional; sello con texto SOBRE la foto, mapa y logo en recuadros, contraste adaptativo). Libre 1.8.0 (versionCode 9), 757 tests OK. Falta probar en móvil.
