@@ -239,6 +239,22 @@ internal fun GeoProjectEditScreen(container: AppContainer, pid: String, onBack: 
         }
 
         // ------------------------------------------------------------------ sello
+        item {
+            SectionLabel("Formato de las fotos")
+            Card {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.scannerpromax.geo.FormatoFoto.entries.forEach { f ->
+                        FilterChip(p.formato == f, { scope.launch { store.setFormato(pid, f) } }, { Text(f.label) })
+                    }
+                }
+                Text(
+                    "En los informes las fotos van en horizontal. Con un formato horizontal, la foto tomada con el teléfono en vertical " +
+                        "se recorta centrada (puedes «Ajustar encuadre» en el lote o en la foto) y el sello se pone sobre la foto recortada. " +
+                        "El original sin recortar se guarda siempre. Afecta a las fotos nuevas.",
+                    color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
         item { StampSettings(store, p, db) { f -> scope.launch { store.updateProject(pid) { it.copy(stamp = f(it.stamp)) } } } }
         if (db.fotos.isNotEmpty()) item {
             Gap(8)

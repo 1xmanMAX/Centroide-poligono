@@ -107,12 +107,26 @@ fun HomeScreen(
     onGeoPhoto: (() -> Unit)? = null,
     /** «Tomar foto» junto a Escanear (Foto GPS: elegir proyecto y disparar). null = sin botón (Google Play). */
     onTakePhoto: (() -> Unit)? = null,
+    /** Abrir la carpeta de un proyecto de Foto GPS (sección «Obras»; solo canal libre). */
+    onOpenObra: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
     val documents by container.documents.documents.collectAsStateWithLifecycle()
+    // Carpetas de obra (Foto GPS, solo canal libre): encima de los documentos
+    val obras = if (onOpenObra != null) {
+        val geo = container.geoPhotos
+        val dbs by geo.dbs.collectAsStateWithLifecycle()
+        val geoSettings by geo.settings.collectAsStateWithLifecycle()
+        remember(dbs, geoSettings) {
+            com.scannerpromax.ui.geo.homeObras(dbs.values, geoSettings) { db ->
+                db.fotos.maxByOrNull { it.captureTimeMs }?.let { com.scannerpromax.ui.geo.thumbFile(geo, it) }
+            }
+        }
+    } else emptyList()
+    var newObra by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     /** Carpeta elegida en la fila de carpetas (null = todas). */
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
@@ -232,6 +246,9 @@ fun HomeScreen(
             onAlbums = onAlbums,
             onGeoPhoto = onGeoPhoto,
             onTakePhoto = onTakePhoto,
+            obras = obras,
+            onOpenObra = onOpenObra,
+            onNewObra = { newObra = true },
         )
         ProgressHud(
             visible = busyMessage != null,
@@ -241,6 +258,22 @@ fun HomeScreen(
         )
     }
 
+    if (newObra && onOpenObra != null) RenameDialog(
+        initial = "",
+        title = "Nueva obra",
+        label = "Nombre de la obra",
+        onDismiss = { newObra = false },
+        onConfirm = { name ->
+            newObra = false
+            scope.launch {
+                val geo = container.geoPhotos
+                val p = geo.createProject(name)
+                geo.addMonth(p.id, java.time.YearMonth.now())
+                geo.markUsed(p.id)
+                onOpenObra(p.id)
+            }
+        },
+    )
     renameTarget?.let { doc ->
         RenameDialog(
             initial = doc.title,
@@ -295,6 +328,10 @@ internal fun HomeContent(
     onAlbums: () -> Unit = {},
     onGeoPhoto: (() -> Unit)? = null,
     onTakePhoto: (() -> Unit)? = null,
+    /** Carpetas de obra (Foto GPS); vacía o sin [onOpenObra] = sin sección. */
+    obras: List<com.scannerpromax.ui.geo.ObraCard> = emptyList(),
+    onOpenObra: ((String) -> Unit)? = null,
+    onNewObra: () -> Unit = {},
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
@@ -343,6 +380,13 @@ internal fun HomeContent(
             }
             if (folders.isNotEmpty()) fullItem("folders") {
                 FolderChips(folders, folder, onFolderChange, Modifier.padding(top = 12.dp))
+            }
+            // Obras (Foto GPS): carpetas con el nombre grande; al buscar, solo las que coinciden
+            val obrasShown = if (searching) obras.filter { it.nombre.contains(query.trim(), ignoreCase = true) } else obras
+            if (onOpenObra != null && obrasShown.isNotEmpty()) fullItem("obras") {
+                com.scannerpromax.ui.geo.ObrasSection(
+                    obrasShown, onOpen = onOpenObra, onAll = { onGeoPhoto?.invoke() }, onNew = onNewObra,
+                )
             }
             if (documents.isNotEmpty()) {
                 fullItem("recentHeader") {

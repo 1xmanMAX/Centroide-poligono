@@ -26,8 +26,12 @@ object Routes {
     const val GEO_PHOTO = "geo/p/{pid}/f/{fid}"
     const val GEO_INCIDENTS = "geo/p/{pid}/incidencias"
     const val GEO_EDIT = "geo/p/{pid}/editar"
-    /** Elegir proyecto y abrir la cámara (botón «Tomar foto» de Inicio). */
-    const val GEO_PICK = "geo/elegir"
+    /**
+     * Elegir proyecto y abrir la cámara. [auto] = botón «Tomar foto» de Inicio: va DIRECTO a la cámara del último
+     * proyecto usado (o del único, o de uno nuevo rápido) y solo muestra la lista si hay varios y ninguno usado.
+     */
+    const val GEO_PICK = "geo/elegir?auto={auto}"
+    fun geoPick(auto: Boolean = false) = "geo/elegir?auto=${if (auto) 1 else 0}"
     /** Formulario de un lote de fotos; [origen] "camara" (Guardar y seguir / Terminar) o "galeria". */
     const val GEO_BATCH = "geo/p/{pid}/lote/{lote}?origen={origen}"
     fun geoBatch(pid: String, lote: String, origen: String = "camara") = "geo/p/$pid/lote/$lote?origen=$origen"

@@ -21,6 +21,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,11 +60,33 @@ internal fun pickOrder(dbs: Collection<ProyectoDb>, settings: GeoSettings): List
  * en «Abrir la cámara»); «Nuevo proyecto» pide solo el nombre (lo demás se completa luego en «Datos del proyecto»).
  */
 @Composable
-internal fun GeoPickScreen(container: AppContainer, onBack: () -> Unit, onPick: (String) -> Unit, onManage: () -> Unit, onEdit: (String) -> Unit = {}) {
+internal fun GeoPickScreen(
+    container: AppContainer,
+    onBack: () -> Unit,
+    onPick: (String) -> Unit,
+    onManage: () -> Unit,
+    onEdit: (String) -> Unit = {},
+    auto: Boolean = false,
+) {
     val store = container.geoPhotos
     val dbs by store.dbs.collectAsState()
     val settings by store.settings.collectAsState()
     val scope = rememberCoroutineScope()
+    // «Tomar foto» de Inicio: directo a la cámara (último usado / único / uno nuevo rápido), sin preguntar
+    val autoTarget = remember { if (auto) takePhotoTarget(store.dbs.value.values, store.settings.value) else TakePhotoTarget.Pick }
+    if (autoTarget != TakePhotoTarget.Pick) {
+        val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(Unit) {
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
+            val pid = when (val t = autoTarget) {
+                is TakePhotoTarget.Direct -> t.pid
+                else -> runCatching { store.createQuickProject().id }.getOrNull()
+            }
+            if (pid != null) { store.updateSettings { it.copy(proyectoActivo = pid) }; onPick(pid) } else onBack()
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black))
+        return
+    }
     val list = pickOrder(dbs.values.filterNot { it.proyecto.archivado }, settings)
     var selected by rememberSaveable { mutableStateOf(list.firstOrNull()?.proyecto?.id) }
     if (selected != null && dbs[selected] == null) selected = list.firstOrNull()?.proyecto?.id

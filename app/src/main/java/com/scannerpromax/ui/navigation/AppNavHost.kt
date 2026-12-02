@@ -196,8 +196,11 @@ fun AppNavHost(
                     onSettings = { entry.ifActive(nav) { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } } },
                     onAlbums = { entry.ifActive(nav) { nav.navigate(Routes.ALBUMS) { launchSingleTop = true } } },
                     onTakePhoto = com.scannerpromax.ui.home.homeTakePhotoAction(com.scannerpromax.geo.GeoPhotoStore.enabled) {
-                        entry.ifActive(nav) { nav.navigate(Routes.GEO_PICK) { launchSingleTop = true } }
+                        entry.ifActive(nav) { nav.navigate(Routes.geoPick(auto = true)) { launchSingleTop = true } }
                     },
+                    onOpenObra = if (com.scannerpromax.geo.GeoPhotoStore.enabled) {
+                        { pid -> entry.ifActive(nav) { nav.navigate(Routes.geoProject(pid)) { launchSingleTop = true } } }
+                    } else null,
                     onGeoPhoto = if (com.scannerpromax.geo.GeoPhotoStore.enabled) {
                         { entry.ifActive(nav) { nav.navigate(Routes.GEO) { launchSingleTop = true } } }
                     } else null,
@@ -246,7 +249,7 @@ fun AppNavHost(
                     },
                     onBack = { entry.ifActive(nav) { nav.popBackStack() } },
                     onGeoPhoto = if (com.scannerpromax.geo.GeoPhotoStore.enabled && replace == null) {
-                        { entry.ifActive(nav) { nav.navigate(Routes.GEO_PICK) { launchSingleTop = true } } }
+                        { entry.ifActive(nav) { nav.navigate(Routes.geoPick(auto = true)) { launchSingleTop = true } } }
                     } else null,
                 )
             }

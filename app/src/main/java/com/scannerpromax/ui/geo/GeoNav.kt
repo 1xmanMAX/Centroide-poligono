@@ -25,12 +25,14 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             onEdit = { pid -> entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },
         )
     }
-    composable(Routes.GEO_PICK) { entry ->
+    composable(Routes.GEO_PICK, arguments = listOf(navArgument("auto") { type = NavType.StringType; defaultValue = "0" })) { entry ->
         GeoPickScreen(
             container = container,
+            auto = entry.arguments?.getString("auto") == "1",
             onBack = { entry.ifActive(nav) { nav.popBackStack() } },
             onPick = { pid ->
-                entry.ifActive(nav) {
+                // (también en automático, al empezar: basta con que siga siendo la pantalla actual)
+                if (nav.currentBackStackEntry?.id == entry.id) {
                     nav.navigate(Routes.geoCapture(pid)) { popUpTo(Routes.GEO_PICK) { inclusive = true } }
                 }
             },
@@ -69,7 +71,7 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             onBack = { entry.ifActive(nav) { nav.popBackStack() } },
             onNext = { lote -> entry.ifActive(nav) { nav.navigate(Routes.geoBatch(pid, lote)) } },
             onChangeProject = {
-                entry.ifActive(nav) { nav.navigate(Routes.GEO_PICK) { popUpTo(Routes.GEO_CAPTURE) { inclusive = true } } }
+                entry.ifActive(nav) { nav.navigate(Routes.geoPick()) { popUpTo(Routes.GEO_CAPTURE) { inclusive = true } } }
             },
             // «Configurar proyecto» desde la cámara: al volver sigue la cámara con el mismo lote
             onEditProject = { entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },

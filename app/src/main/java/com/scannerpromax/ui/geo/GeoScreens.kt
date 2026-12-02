@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -190,15 +191,37 @@ internal fun GeoProjectScreen(
             (incid == null || f.incidenciaId == incid)
     }.sortedByDescending { it.numero }
     val open = db.incidencias.count { it.abierta }
+    // la carpeta ya enciende la ubicación: al pulsar «Tomar foto» el GPS suele tener posición
+    rememberGeoTracker()
+    LaunchedEffect(pid) { store.markUsed(pid) }
+    val lotes = remember(db.fotos) { recentLotes(db.fotos) }
     GeoListScreen(
         title = p.nombre,
         subtitle = listOfNotNull(p.entidad.takeIf { it.isNotBlank() }, p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" }).joinToString(" · ").ifBlank { null },
         onBack = onBack,
         actions = { TextButton(onClick = onEdit) { Text("Configurar") } },
         bottom = {
-            Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Tomar fotos") }
+            // botón GRANDE: abre la cámara de ESTE proyecto al instante (sin preguntar nada)
+            Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
+                androidx.compose.material3.Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(26.dp))
+                Box(Modifier.width(10.dp))
+                Text("Tomar foto", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
         },
     ) {
+        item {
+            // accesos rápidos de la carpeta
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuickTile("Exportar ZIP", AppIcons.Export, Modifier.weight(1f)) { exporting = true }
+                QuickTile(if (open > 0) "Incidencias ($open)" else "Incidencias", AppIcons.Warning, Modifier.weight(1f), onClick = onIncidents)
+                QuickTile("Configurar", AppIcons.Settings, Modifier.weight(1f), onClick = onEdit)
+            }
+            Text(
+                "Formato de las fotos: ${p.formato.label}" + if (p.formato.ratio != null) " (las verticales se recortan; el original se guarda)" else "",
+                color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
         item { RestampBanner(store, pid) }
         if (p.archivado) item {
             Card { Text("Proyecto archivado: no sale al elegir proyecto para tomar fotos. Recupéralo en «Configurar».", color = MaterialTheme.ui.secondaryLabel) }
@@ -226,11 +249,24 @@ internal fun GeoProjectScreen(
                 }
             }
         }
-        item {
-            InsetGroup {
-                item { NavigationRow("Incidencias y retrasos", onIncidents, icon = AppIcons.Warning, value = if (open > 0) "$open abiertas" else "${db.incidencias.size}") }
-                item { NavigationRow("Exportar ZIP (fotos + datos para IA)", { exporting = true }, icon = AppIcons.Export) }
-                item { NavigationRow("Configurar proyecto", onEdit, icon = AppIcons.Settings, subtitle = "Datos, logo, sello, partidas y periodos") }
+        // últimos lotes ya descritos (tocar = cambiar sus datos)
+        val hechos = lotes.filter { (_, fs) -> fs.none { it.sinDatos } }.take(3)
+        if (hechos.isNotEmpty()) item {
+            SectionLabel("Últimos lotes")
+            Card {
+                hechos.forEach { (lote, fs) ->
+                    val f0 = fs.first()
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onCompleteBatch(lote) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        fs.take(4).forEach { f -> FileImage(thumbFile(store, f), Modifier.size(44.dp).clip(RoundedCornerShape(6.dp))) }
+                        Column(Modifier.weight(1f)) {
+                            Text(f0.ref.ifBlank { f0.partida?.let { pa -> p.partida(pa)?.etiqueta ?: pa } ?: "Sin descripción" }, color = MaterialTheme.ui.label, maxLines = 1)
+                            Text("${fs.size} foto(s) · ${fmtDateTime(f0.captureTimeMs, f0.timeZoneId)}", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
         item {
@@ -247,7 +283,7 @@ internal fun GeoProjectScreen(
             if (db.incidencias.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 db.incidencias.forEach { i -> FilterChip(incid == i.id, { incid = if (incid == i.id) null else i.id }, { Text("${i.codigo} ${i.tipo.label}") }) }
             }
-            SectionLabel("${fotos.size} fotos")
+            SectionLabel("Todas las fotos · ${fotos.size}")
         }
         if (fotos.isEmpty()) item { Centered { Text("Sin fotos con estos filtros.", color = MaterialTheme.ui.secondaryLabel) } }
         items(fotos.chunked(3), key = { row -> row.first().id }) { row ->
@@ -258,6 +294,25 @@ internal fun GeoProjectScreen(
         }
     }
     if (exporting) ExportDialog(container, pid, initialPeriod = per?.id) { exporting = false }
+}
+
+/** Lotes del proyecto (fotos tomadas seguidas hasta «Siguiente»), el más reciente primero. */
+internal fun recentLotes(fotos: List<GeoPhotoMeta>): List<Pair<String, List<GeoPhotoMeta>>> =
+    fotos.filter { it.loteId != null }.groupBy { it.loteId!! }.entries
+        .sortedByDescending { e -> e.value.maxOf { it.captureTimeMs } }
+        .map { it.key to it.value.sortedBy { f -> f.numero } }
+
+/** Acceso rápido de la carpeta (icono + texto, colores del tema). */
+@Composable
+private fun QuickTile(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val ui = MaterialTheme.ui
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).background(ui.card).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        androidx.compose.material3.Icon(icon, contentDescription = null, tint = ui.accent, modifier = Modifier.size(22.dp))
+        Text(text, color = ui.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
 }
 
 @Composable
@@ -385,6 +440,8 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
     var fase by rememberSaveable(fid) { mutableStateOf(m.fase) }
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var cropping by remember { mutableStateOf(false) }
+    val processingSet by store.processing.collectAsState()
     val dirty = m.sinDatos || desc != m.descripcion || ref != m.ref || prog != m.progresiva || tags != m.etiquetas.joinToString(", ") ||
         partida != m.partida || incId != m.incidenciaId || fase != m.fase
     fun save(restamp: Boolean) {
@@ -421,6 +478,7 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(!showOriginal, { showOriginal = false }, { Text("Con sello") })
                 FilterChip(showOriginal, { showOriginal = true }, { Text("Original") })
+                TextButton(onClick = { cropping = true }) { Text("Ajustar encuadre") }
                 TextButton(onClick = {
                     val n = GeoExport.fileName(m, db.incidencias.firstOrNull { it.id == m.incidenciaId })
                     shareFiles(ctx, container, listOf(file to n), "image/jpeg", "Compartir foto")
@@ -428,6 +486,14 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
             }
         }
         item {
+            if (fid in processingSet) Text("Preparando la foto…", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
+            m.recorte?.let { r ->
+                Text(
+                    "Recorte ${m.formato?.corto ?: ""} ${if (m.recorteManual) "ajustado a mano" else "automático (centrado)"}: " +
+                        "${(r.width * 100).toInt()} % × ${(r.height * 100).toInt()} % del original (que se conserva).",
+                    color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
             SectionLabel("Ubicación y hora")
             Card {
                 val f = m.fix
@@ -484,6 +550,7 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
             TextButton(onClick = { confirmDelete = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Eliminar foto", color = MaterialTheme.ui.red) }
         }
     }
+    if (cropping) CropDialog(store, m, onDismiss = { cropping = false })
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("¿Eliminar ${m.codigo}?") },
