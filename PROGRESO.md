@@ -409,3 +409,4 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   toda la app; test de contraste en píxeles ≥ 4,5:1 (GeoDarkThemeTest). Notas: /tmp/claude-0/bench/notes_geofoto.md.
   Falta: probar en móvil (extensiones por marca, NOCHE, GPS con la cámara propia, fluidez del disparo seguido).
 - 2026-12-02: FUSIONADO libre-geofoto2 (botón «Tomar foto» en Inicio, selector de proyecto, cámara propia con extensiones + Normal/Problema + lote + «Siguiente», formulario único, «Sin datos», contraste en tema oscuro vía LocalContentColor). Libre 1.7.0 (versionCode 8), release firmada, 747 tests OK. Falta probar en móvil.
+- 2026-12-02: EN CURSO libre-geofoto3 (agente): editar proyecto (logo con versiones, datos, partidas, periodos, sello por proyecto; re-estampar fotos antiguas opcional) y sello con TEXTO SOBRE LA FOTO (sin franja; mapa y logo como recuadros pequeños).
