@@ -57,8 +57,8 @@ object StampRenderer {
     const val GAP_UNITS = 1.4f
     const val LOGO_UNITS = 10f
     const val MAX_SCRIM_ALPHA = 0.62f
-    /** Luminancia relativa máxima del fondo para que el blanco contraste 4,5:1: (1 + 0,05) / 4,5 − 0,05. */
-    const val TARGET_BG_LUM = 0.183f
+    /** Luminancia relativa máxima del fondo bajo el texto blanco: 4,5:1 sería 0,183; con margen, ≈ 5:1. */
+    const val TARGET_BG_LUM = 0.16f
 
     fun dateTimeText(ms: Long, tzId: String): String {
         val tz = TimeZone.getTimeZone(tzId)
@@ -299,8 +299,8 @@ object StampRenderer {
 
     /** Degradado translúcido de bordes suaves (capas concéntricas): la opacidad en el centro es [alpha]. */
     private fun drawScrim(c: Canvas, r: Rect, alpha: Float, unit: Float) {
-        val layers = 6
-        val feather = 1.6f * unit
+        val layers = 14
+        val feather = 2.4f * unit
         // 1 − (1 − a1)^layers = alpha  ⇒  a1
         val a1 = 1f - (1f - alpha).pow(1f / layers)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((a1 * 255).roundToInt().coerceIn(1, 255), 0, 0, 0) }

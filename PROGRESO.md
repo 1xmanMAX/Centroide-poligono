@@ -409,3 +409,25 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   toda la app; test de contraste en píxeles ≥ 4,5:1 (GeoDarkThemeTest). Notas: /tmp/claude-0/bench/notes_geofoto.md.
   Falta: probar en móvil (extensiones por marca, NOCHE, GPS con la cámara propia, fluidez del disparo seguido).
 - 2026-12-02: FUSIONADO libre-geofoto2 (botón «Tomar foto» en Inicio, selector de proyecto, cámara propia con extensiones + Normal/Problema + lote + «Siguiente», formulario único, «Sin datos», contraste en tema oscuro vía LocalContentColor). Libre 1.7.0 (versionCode 8), release firmada, 747 tests OK. Falta probar en móvil.
+- 2026-12-02: libre-geofoto3 (agente, rama `libre-geofoto3` desde `libre`, subida; SIN fusionar). Petición: CONFIGURAR/EDITAR el
+  proyecto (p. ej. cambió el logo) y las letras ENCIMA de la foto, no en una franja debajo.
+  - «Configurar proyecto» (ui/geo/GeoProjectEditScreen.kt): desde el selector (✎ o mantener pulsado), el nombre del proyecto en la
+    cámara (menú: Configurar / Cambiar) y la galería («Configurar» arriba). Edita nombre, entidad, contratista, supervisión, CUI,
+    distrito/provincia/región; logos (cambiar, recortar con márgenes + «quitar márgenes vacíos», ordenar, quitar) VERSIONADOS
+    (Proyecto.logoVersion; archivo nuevo por cambio; el viejo se conserva mientras lo use una foto); sello (qué se ve, tamaño del
+    texto, esquina del texto/mapa, esquina del logo, tamaño y zoom del mapa, «fondo suave siempre») con vista previa sobre
+    obra/claro/oscuro; partidas (añadir, pegar lista, editar = renombra en fotos/incidencias/metadatos, ↑↓, quitar con aviso si se
+    usa); periodos (meses rápidos, con fechas, editar, quitar); descripciones frecuentes (chips en el formulario del lote);
+    archivar; eliminar (opción de guardar antes las fotos con sello en la galería).
+  - Cada foto guarda su sello (GeoPhotoMeta.stampLogos/stampCfg/logoVersion): cambiar logo/sello NO altera las ya tomadas (ni al
+    re-estampar por el mapa). Al salir, si cambió: «¿Aplicar a las fotos ya tomadas?» → Solo a las nuevas / Volver a estampar todas
+    / Elegir fotos o periodo (store.restampInBackground: desde el original, que no se toca; metadatos iguales salvo
+    geofoto:StampLogoVersion; progreso en la galería y en Configurar).
+  - Sello nuevo (StampRenderer): texto blanco con contorno y sombra oscuros ENCIMA de la foto (misma medida que el original),
+    esquina configurable (abajo-izq. por defecto) con el mapa pequeño redondeado al lado y el logo en una tarjeta blanca pequeña en
+    otra esquina. Contraste adaptativo: mide la luminancia (p80) y lo recargado bajo el texto; si hace falta, degradado translúcido
+    suave solo detrás del texto (máx. 0,62) para ≥ 4,5:1. Vista previa en vivo en la cámara (GeoStampPreview, mismo renderizador
+    sobre la imagen de la cámara, chip «Sello»).
+  - Tests: geo/GeoStampOverlayTest (tamaño igual, nada fuera del sello, contraste blanco/negro/cielo/recargado, interruptores,
+    esquinas), geo/GeoProjectEditTest (ida y vuelta, logo versionado, volver a estampar con original byte a byte igual, fotos
+    antiguas, partidas renombrar/borrar, periodos, recorte); GeoDarkThemeTest (+chips frecuentes, aviso de re-estampado).

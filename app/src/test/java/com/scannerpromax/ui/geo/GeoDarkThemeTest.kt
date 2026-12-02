@@ -95,7 +95,7 @@ class GeoDarkThemeTest {
                 SectionLabel("Tarjeta")
                 Card { Text("Texto sin color en tarjeta"); SinDatosBadge() }
             }
-            batchFormItems(st, partidas, listOf(abierta), onNewPartida = {})
+            batchFormItems(st, partidas, listOf(abierta), onNewPartida = {}, frecuentes = listOf("Vaciado de concreto"))
         }
     }
 
@@ -104,7 +104,7 @@ class GeoDarkThemeTest {
         val textos = listOf(
             "Datos del lote", "Obra · 3 foto(s)", "TARJETA", "Texto sin color en tarjeta", "Sin datos", "PARTIDA / ACTIVIDAD",
             "Concreto en zapatas", "Encofrado y desencofrado", "Todo normal", "Hay un problema", "Nueva incidencia",
-            "Tipo de problema", "Lluvia", "Fase que muestran estas fotos", "SEGUIMIENTO",
+            "Tipo de problema", "Lluvia", "Fase que muestran estas fotos", "SEGUIMIENTO", "Vaciado de concreto",
         )
         val malos = textos.map { it to contrastOf(bmp, it) }.filter { it.second < 4.5 }
         assertTrue("Contraste < 4,5:1 (${if (dark) "oscuro" else "claro"}): " + malos.joinToString { "«${it.first}» %.2f".format(it.second) }, malos.isEmpty())
@@ -132,6 +132,19 @@ class GeoDarkThemeTest {
             }
         }
     }
+
+    /** Aviso de «Volver a estampar» (galería y Configurar proyecto) legible en claro y oscuro. */
+    private fun bannerLegible(dark: Boolean) {
+        val store = GeoPhotoStore(compose.activity.applicationContext)
+        kotlinx.coroutines.runBlocking { store.restampAll("P-x", listOf("no-existe")) }
+        val bmp = render(dark) { RestampBanner(store, "P-x") }
+        val c = contrastOf(bmp, "Listo")
+        assertTrue("«Listo» %.2f (${if (dark) "oscuro" else "claro"})".format(c), c >= 4.5)
+    }
+
+    @Test fun avisoVolverAEstamparLegibleEnOscuro() = bannerLegible(dark = true)
+
+    @Test fun avisoVolverAEstamparLegibleEnClaro() = bannerLegible(dark = false)
 
     /** El color de texto por defecto del tema ya no es el negro de fábrica de Compose. */
     @Test fun colorDeTextoPorDefectoDelTema() {

@@ -227,7 +227,7 @@ class GeoPhotoStore(private val context: Context) {
     /** Cambia el orden de los logos (se dibujan de izquierda a derecha). */
     suspend fun moveLogo(pid: String, rel: String, delta: Int) = updateProject(pid) { p ->
         val i = p.logos.indexOf(rel); val j = i + delta
-        if (i < 0 || j !in p.logos.indices) p else p.copy(logos = p.logos.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t })
+        if (i < 0 || j !in p.logos.indices) p else p.copy(logos = p.logos.toMutableList().also { it.add(j, it.removeAt(i)) })
     }
 
     /** Borra el archivo de un logo que ya no es del proyecto ni lo usa ninguna foto. */
@@ -261,7 +261,7 @@ class GeoPhotoStore(private val context: Context) {
 
     suspend fun movePartida(pid: String, codigo: String, delta: Int) = updateProject(pid) { p ->
         val i = p.partidas.indexOfFirst { it.codigo == codigo }; val j = i + delta
-        if (i < 0 || j !in p.partidas.indices) p else p.copy(partidas = p.partidas.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t })
+        if (i < 0 || j !in p.partidas.indices) p else p.copy(partidas = p.partidas.toMutableList().also { it.add(j, it.removeAt(i)) })
     }
 
     /** N° de fotos e incidencias que usan la partida. */
