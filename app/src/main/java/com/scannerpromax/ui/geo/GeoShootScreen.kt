@@ -144,7 +144,7 @@ internal fun thumbFile(store: GeoPhotoStore, m: GeoPhotoMeta): File =
  * nueva; si tampoco, la última conocida solo si tiene ≤ 5 min (queda marcada como «última conocida» en los
  * metadatos, con su antigüedad).
  */
-internal suspend fun fixAtShot(tracker: GeoLocationTracker, atShot: GeoFix?, waitMs: Long = 8_000L): GeoFix? {
+internal suspend fun fixAtShot(tracker: GeoLocationTracker, atShot: GeoFix?, waitMs: Long = 5_000L): GeoFix? {
     if (atShot != null) return atShot
     val until = System.currentTimeMillis() + waitMs
     while (System.currentTimeMillis() < until) {
@@ -279,7 +279,7 @@ internal fun GeoShootScreen(
     if (useNative) {
         NativeCameraLoop(
             container, pid, p.nombre, tracker, live, hasPerm, settings.rafaga, loteFotos, processing, pendingRegs, controls,
-            autoStart = !showDisclosure,
+            autoStart = !showDisclosure && hasPerm,
             onShot = { file, atShot, heading, time -> register(file, atShot, heading, time, FuenteFoto.NATIVA, waitFix = false) },
             onPermission = { showDisclosure = true },
             onReview = { review = it }, onNext = ::next, onClose = ::leave, onChangeProject = onChangeProject,
@@ -289,7 +289,7 @@ internal fun GeoShootScreen(
             InAppGeoCamera(
                 container, p.nombre, live, hasPerm, loteFotos, processing, pendingRegs, controls,
                 onShot = { file, time ->
-                    register(file, tracker.fixForCapture(false), tracker.state.value.headingDeg, time, FuenteFoto.INTERNA, waitFix = true)
+                    register(file, tracker.fixForCapture(false), tracker.state.value.headingDeg, time, FuenteFoto.INTERNA, waitFix = hasPerm && live.providersEnabled)
                 },
                 onPermission = { showDisclosure = true },
                 onReview = { review = it }, onNext = ::next, onClose = ::leave, onChangeProject = onChangeProject,
@@ -668,7 +668,7 @@ private fun InAppGeoCamera(
                     if (capturing) CircularProgressIndicator(Modifier.size(28.dp), color = Color.Black, strokeWidth = 3.dp)
                 }
                 Button(
-                    onClick = onNext, enabled = fotos.isNotEmpty() && pending == 0,
+                    onClick = onNext, enabled = fotos.isNotEmpty() && pending == 0 && !capturing,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) { Text("Siguiente") }
             }
