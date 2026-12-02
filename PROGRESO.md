@@ -408,3 +408,4 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   sin color salían NEGROS (LocalContentColor de fábrica de Compose): EscanerTheme/ForcedDarkTheme dan onBackground a
   toda la app; test de contraste en píxeles ≥ 4,5:1 (GeoDarkThemeTest). Notas: /tmp/claude-0/bench/notes_geofoto.md.
   Falta: probar en móvil (extensiones por marca, NOCHE, GPS con la cámara propia, fluidez del disparo seguido).
+- 2026-12-02: FUSIONADO libre-geofoto2 (botón «Tomar foto» en Inicio, selector de proyecto, cámara propia con extensiones + Normal/Problema + lote + «Siguiente», formulario único, «Sin datos», contraste en tema oscuro vía LocalContentColor). Libre 1.7.0 (versionCode 8), release firmada, 747 tests OK. Falta probar en móvil.
