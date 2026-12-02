@@ -433,3 +433,9 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
     esquinas), geo/GeoProjectEditTest (ida y vuelta, logo versionado, volver a estampar con original byte a byte igual, fotos
     antiguas, partidas renombrar/borrar, periodos, recorte); GeoDarkThemeTest (+chips frecuentes, aviso de re-estampado).
 - 2026-12-02: FUSIONADO libre-geofoto3 (Configurar proyecto: datos, logo versionado y recorte, sello por proyecto, partidas, periodos, archivar/eliminar, re-estampar opcional; sello con texto SOBRE la foto, mapa y logo en recuadros, contraste adaptativo). Libre 1.8.0 (versionCode 9), 757 tests OK. Falta probar en móvil.
+
+
+## En curso (2026-12-02): Foto GPS — carpetas en Home, flujo rápido, horizontal
+- Petición: proyectos como carpetas en Home (nombre grande, Tomar foto directo), menos pasos al capturar, fotos horizontales (4:3 por defecto), recorte horizontal de fotos verticales, mejoras extra.
+- Agente en worktree, rama `libre-geoflujo` (desde libre 06f0be0). Notas: /tmp/claude-0/bench/notes_geoflujo.md.
+- Al terminar: merge en libre, versionCode 10 / 1.9.0, APK libre firmado.
