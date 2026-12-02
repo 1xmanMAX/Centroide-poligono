@@ -1,8 +1,12 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.scannerpromax.ui.geo
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,12 +56,12 @@ internal fun pickOrder(dbs: Collection<ProyectoDb>, settings: GeoSettings): List
  * en «Abrir la cámara»); «Nuevo proyecto» pide solo el nombre (lo demás se completa luego en «Datos del proyecto»).
  */
 @Composable
-internal fun GeoPickScreen(container: AppContainer, onBack: () -> Unit, onPick: (String) -> Unit, onManage: () -> Unit) {
+internal fun GeoPickScreen(container: AppContainer, onBack: () -> Unit, onPick: (String) -> Unit, onManage: () -> Unit, onEdit: (String) -> Unit = {}) {
     val store = container.geoPhotos
     val dbs by store.dbs.collectAsState()
     val settings by store.settings.collectAsState()
     val scope = rememberCoroutineScope()
-    val list = pickOrder(dbs.values, settings)
+    val list = pickOrder(dbs.values.filterNot { it.proyecto.archivado }, settings)
     var selected by rememberSaveable { mutableStateOf(list.firstOrNull()?.proyecto?.id) }
     if (selected != null && dbs[selected] == null) selected = list.firstOrNull()?.proyecto?.id
     var creating by remember { mutableStateOf(list.isEmpty()) }
@@ -92,14 +96,21 @@ internal fun GeoPickScreen(container: AppContainer, onBack: () -> Unit, onPick: 
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp))
                     .background(ui.card)
                     .border(if (isSel) 2.dp else 0.dp, if (isSel) ui.accent else Color.Transparent, RoundedCornerShape(12.dp))
-                    // un toque elige; tocar el ya elegido abre la cámara
-                    .clickable(role = Role.RadioButton) { if (isSel) go(p.id) else selected = p.id }
-                    .padding(14.dp),
+                    // un toque elige; tocar el ya elegido abre la cámara; mantener pulsado = configurar
+                    .combinedClickable(
+                        role = Role.RadioButton,
+                        onLongClickLabel = "Configurar proyecto",
+                        onLongClick = { onEdit(p.id) },
+                    ) { if (isSel) go(p.id) else selected = p.id }
+                    .padding(start = 14.dp, top = 8.dp, bottom = 14.dp, end = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(p.nombre, color = ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (p.id == settings.proyectoActivo) Text("Último usado", color = ui.secondaryLabel, style = MaterialTheme.typography.labelMedium)
+                    Column(Modifier.weight(1f)) {
+                        Text(p.nombre, color = ui.label, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (p.id == settings.proyectoActivo) Text("Último usado", color = ui.secondaryLabel, style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(onClick = { onEdit(p.id) }) { Text("✎ Configurar") }
                 }
                 Text(
                     listOfNotNull(

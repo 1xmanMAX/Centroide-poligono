@@ -3,6 +3,7 @@ package com.scannerpromax.geo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.location.Geocoder
 import android.net.Uri
 import com.scannerpromax.BuildConfig
@@ -136,35 +137,193 @@ class GeoPhotoStore(private val context: Context) {
         }
     }
 
-    suspend fun updateProject(pid: String, f: (Proyecto) -> Proyecto) { edit(pid) { it.copy(proyecto = f(it.proyecto)) } }
+    /**
+     * Cambia los datos del proyecto. Si cambian los logos o el sello: las fotos ya tomadas que aún no guardaban su
+     * sello (fotos antiguas) se quedan con el ANTERIOR (así no cambian salvo que se elija «Volver a estampar») y, si
+     * cambian los logos, sube [Proyecto.logoVersion].
+     */
+    suspend fun updateProject(pid: String, f: (Proyecto) -> Proyecto) {
+        edit(pid) { db -> withStampChange(db, f(db.proyecto)) }
+    }
+
+    private fun withStampChange(db: ProyectoDb, nuevo: Proyecto): ProyectoDb {
+        val old = db.proyecto
+        val logosChanged = nuevo.logos != old.logos
+        if (!logosChanged && nuevo.stamp == old.stamp) return db.copy(proyecto = nuevo)
+        val p = if (logosChanged && nuevo.logoVersion == old.logoVersion) nuevo.copy(logoVersion = old.logoVersion + 1) else nuevo
+        return db.copy(proyecto = p, fotos = db.fotos.map { it.frozen(old) })
+    }
+
+    /** La foto con su sello fijado (si aún no lo tenía, el de [p]). */
+    private fun GeoPhotoMeta.frozen(p: Proyecto) = copy(
+        stampLogos = stampLogos ?: p.logos,
+        stampCfg = stampCfg ?: p.stamp,
+        logoVersion = logoVersion ?: p.logoVersion,
+    )
+
+    /** Archiva (o recupera) el proyecto: archivado no sale al elegir proyecto para tomar fotos. */
+    suspend fun setArchived(pid: String, archived: Boolean) = updateProject(pid) { it.copy(archivado = archived) }
 
     suspend fun deleteProject(pid: String) = mutex.withLock {
         withContext(Dispatchers.IO) { projectDir(pid).deleteRecursively(); _dbs.value = _dbs.value - pid }
     }
 
-    /** Añade un logo (de la galería) al proyecto: reducido a 1024 px, PNG (conserva la transparencia). */
-    suspend fun addLogo(pid: String, uri: Uri): Boolean = runCatching {
-        val name = "logos/logo_${System.currentTimeMillis()}.png"
+    // ------------------------------------------------------------------ logos (versionados)
+
+    private fun newLogoName(p: Proyecto) = "logos/logo_v${p.logoVersion + 1}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}.png"
+
+    /** Guarda [bmp] (PNG con transparencia) como archivo de logo [name]. */
+    private fun writeLogo(pid: String, name: String, bmp: Bitmap) {
+        val out = File(projectDir(pid), name).apply { parentFile!!.mkdirs() }
+        val tmp = File(out.parentFile, ".${out.name}.tmp")
+        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (!tmp.renameTo(out)) { tmp.copyTo(out, true); tmp.delete() }
+    }
+
+    /**
+     * Añade un logo desde un archivo (≤ 1024 px), o REEMPLAZA [replace] (misma posición). [crop] = recorte en
+     * fracciones de la imagen (0..1); [autoTrim] = quitar márgenes vacíos (transparentes o del color del borde). Siempre
+     * se crea un archivo nuevo (versión nueva): el anterior se conserva mientras lo usen fotos ya tomadas.
+     */
+    suspend fun addLogoFile(pid: String, src: File, replace: String? = null, crop: RectF? = null, autoTrim: Boolean = false): String? = runCatching {
+        val p = db(pid)?.proyecto ?: return null
+        val name = newLogoName(p)
         withContext(Dispatchers.IO) {
-            val tmp = File(context.cacheDir, "logo_in")
-            context.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-            val bmp = BitmapIO.decode(tmp.absolutePath, 1024 * 1024)
-            val out = File(projectDir(pid), name).apply { parentFile!!.mkdirs() }
-            out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bmp.recycle(); tmp.delete()
+            val bmp = LogoTools.process(BitmapIO.decode(src.absolutePath, 1024 * 1024), crop, autoTrim)
+            try { writeLogo(pid, name, bmp) } finally { bmp.recycle() }
         }
-        updateProject(pid) { it.copy(logos = it.logos + name) }
-        true
-    }.getOrDefault(false)
+        updateProject(pid) { pr ->
+            val i = replace?.let { pr.logos.indexOf(it) } ?: -1
+            pr.copy(logos = if (i >= 0) pr.logos.toMutableList().also { it[i] = name } else pr.logos + name)
+        }
+        if (replace != null) deleteLogoFileIfUnused(pid, replace)
+        name
+    }.getOrNull()
+
+    /** Añade (o reemplaza) un logo elegido de la galería. */
+    suspend fun addLogo(pid: String, uri: Uri, replace: String? = null, crop: RectF? = null, autoTrim: Boolean = false): Boolean {
+        val tmp = File(context.cacheDir, "logo_in_${System.nanoTime()}")
+        return try {
+            withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } } }
+            addLogoFile(pid, tmp, replace, crop, autoTrim) != null
+        } catch (e: Exception) {
+            false
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Recorta un logo actual (crea una versión nueva en su lugar). */
+    suspend fun cropLogo(pid: String, rel: String, crop: RectF?, autoTrim: Boolean): Boolean {
+        val f = File(projectDir(pid), rel).takeIf { it.isFile } ?: return false
+        return addLogoFile(pid, f, replace = rel, crop = crop, autoTrim = autoTrim) != null
+    }
 
     suspend fun removeLogo(pid: String, rel: String) {
         updateProject(pid) { it.copy(logos = it.logos - rel) }
+        deleteLogoFileIfUnused(pid, rel)
+    }
+
+    /** Cambia el orden de los logos (se dibujan de izquierda a derecha). */
+    suspend fun moveLogo(pid: String, rel: String, delta: Int) = updateProject(pid) { p ->
+        val i = p.logos.indexOf(rel); val j = i + delta
+        if (i < 0 || j !in p.logos.indices) p else p.copy(logos = p.logos.toMutableList().also { it.add(j, it.removeAt(i)) })
+    }
+
+    /** Borra el archivo de un logo que ya no es del proyecto ni lo usa ninguna foto. */
+    private suspend fun deleteLogoFileIfUnused(pid: String, rel: String) {
+        val db = db(pid) ?: return
+        if (rel in db.proyecto.logos || db.fotos.any { rel in (it.stampLogos ?: db.proyecto.logos) }) return
         withContext(Dispatchers.IO) { File(projectDir(pid), rel).delete() }
     }
 
-    fun loadLogos(p: Proyecto): List<Bitmap> = p.logos.mapNotNull { rel ->
-        File(projectDir(p.id), rel).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.absolutePath) }
+    fun loadLogos(p: Proyecto): List<Bitmap> = loadLogos(p.id, p.logos)
+
+    fun loadLogos(pid: String, rels: List<String>): List<Bitmap> = rels.mapNotNull { rel ->
+        File(projectDir(pid), rel).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.absolutePath) }
     }
+
+    // ------------------------------------------------------------------ partidas
+
+    suspend fun addPartida(pid: String, partida: Partida): Boolean {
+        if (partida.codigo.isBlank() || db(pid)?.proyecto?.partidas?.any { it.codigo == partida.codigo } == true) return false
+        updateProject(pid) { it.copy(partidas = it.partidas + partida) }
+        return true
+    }
+
+    /** Añade varias (pegadas del presupuesto: «código nombre» por línea); devuelve cuántas eran nuevas. */
+    suspend fun addPartidas(pid: String, text: String): Int {
+        val cur = db(pid)?.proyecto?.partidas.orEmpty().map { it.codigo }.toSet()
+        val nuevas = parsePartidas(text).filter { it.codigo !in cur }
+        if (nuevas.isNotEmpty()) updateProject(pid) { it.copy(partidas = (it.partidas + nuevas).distinctBy { p -> p.codigo }) }
+        return nuevas.size
+    }
+
+    suspend fun movePartida(pid: String, codigo: String, delta: Int) = updateProject(pid) { p ->
+        val i = p.partidas.indexOfFirst { it.codigo == codigo }; val j = i + delta
+        if (i < 0 || j !in p.partidas.indices) p else p.copy(partidas = p.partidas.toMutableList().also { it.add(j, it.removeAt(i)) })
+    }
+
+    /** N° de fotos e incidencias que usan la partida. */
+    fun partidaUsage(pid: String, codigo: String): Pair<Int, Int> {
+        val db = db(pid) ?: return 0 to 0
+        return db.fotos.count { it.partida == codigo } to db.incidencias.count { codigo in it.partidas }
+    }
+
+    /**
+     * Cambia el código y/o el nombre de una partida: se actualizan las fotos, las incidencias y la última usada, y se
+     * reescriben los metadatos de sus fotos (solo EXIF/XMP: el sello no muestra la partida). Falso si el código nuevo
+     * ya es de otra partida.
+     */
+    suspend fun renamePartida(pid: String, oldCode: String, nueva: Partida): Boolean {
+        val n = Partida(nueva.codigo.trim(), nueva.nombre.trim())
+        val cur = db(pid) ?: return false
+        if (n.codigo.isBlank() || (n.codigo != oldCode && cur.proyecto.partidas.any { it.codigo == n.codigo })) return false
+        var affected: List<String> = emptyList()
+        edit(pid) { db ->
+            affected = db.fotos.filter { it.partida == oldCode }.map { it.id }
+            db.copy(
+                proyecto = db.proyecto.copy(
+                    partidas = db.proyecto.partidas.map { if (it.codigo == oldCode) n else it },
+                    ultimaPartida = if (db.proyecto.ultimaPartida == oldCode) n.codigo else db.proyecto.ultimaPartida,
+                ),
+                fotos = db.fotos.map { if (it.partida == oldCode) it.copy(partida = n.codigo) else it },
+                incidencias = db.incidencias.map { i -> if (oldCode in i.partidas) i.copy(partidas = i.partidas.map { if (it == oldCode) n.codigo else it }) else i },
+            )
+        }
+        for (fid in affected) runCatching { rewriteMetadata(pid, fid) }
+        return true
+    }
+
+    /** Quita la partida del proyecto, de sus fotos (quedan «sin partida») y de las incidencias. */
+    suspend fun deletePartida(pid: String, codigo: String) {
+        var affected: List<String> = emptyList()
+        edit(pid) { db ->
+            affected = db.fotos.filter { it.partida == codigo }.map { it.id }
+            db.copy(
+                proyecto = db.proyecto.copy(
+                    partidas = db.proyecto.partidas.filterNot { it.codigo == codigo },
+                    ultimaPartida = db.proyecto.ultimaPartida.takeIf { it != codigo },
+                ),
+                fotos = db.fotos.map { if (it.partida == codigo) it.copy(partida = null) else it },
+                incidencias = db.incidencias.map { i -> if (codigo in i.partidas) i.copy(partidas = i.partidas - codigo) else i },
+            )
+        }
+        for (fid in affected) runCatching { rewriteMetadata(pid, fid) }
+    }
+
+    // ------------------------------------------------------------------ periodos
+
+    /** Crea o cambia un periodo (por id). Falso si falta el nombre o las fechas están al revés. */
+    suspend fun upsertPeriodo(pid: String, periodo: Periodo): Boolean {
+        if (periodo.hastaDia < periodo.desdeDia || periodo.nombre.isBlank()) return false
+        updateProject(pid) { p -> p.copy(periodos = (p.periodos.filterNot { it.id == periodo.id } + periodo.copy(nombre = periodo.nombre.trim())).sortedBy { it.desdeDia }) }
+        return true
+    }
+
+    suspend fun deletePeriodo(pid: String, id: String) = updateProject(pid) { p -> p.copy(periodos = p.periodos.filterNot { it.id == id }) }
+
+    fun newPeriodoId(): String = "R" + UUID.randomUUID().toString().take(8)
 
     /** Añade el periodo mensual de [ym] («Noviembre 2026») si no existe. */
     suspend fun addMonth(pid: String, ym: YearMonth, nombre: String? = null) = updateProject(pid) { p ->
@@ -246,6 +405,8 @@ class GeoPhotoStore(private val context: Context) {
                 fuente = ctx.fuente,
                 institution = db.proyecto.entidad.ifBlank { db.proyecto.contratista }, project = db.proyecto.nombre,
                 loteId = ctx.loteId, sinDatos = ctx.sinDatos,
+                // el sello de ESTE momento (cambiar luego el logo o el sello del proyecto no la altera)
+                stampLogos = db.proyecto.logos, stampCfg = db.proyecto.stamp, logoVersion = db.proyecto.logoVersion,
             )
             val d = photoDir(pid, fid).apply { mkdirs() }
             val original = File(d, m.originalFile)
@@ -381,21 +542,28 @@ class GeoPhotoStore(private val context: Context) {
         if (st.isFile) GeoMetadata.write(st, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
     } }
 
-    /** Dibuja el sello desde el original (ajustes y datos actuales; con mapa si ahora hay conexión). */
-    suspend fun restamp(pid: String, fid: String): GeoPhotoMeta? = fileMutex.withLock { withContext(Dispatchers.IO) {
+    /**
+     * Dibuja el sello desde el original (datos actuales; con mapa si ahora hay conexión). Usa el sello guardado en la
+     * foto (logos y ajustes del momento de la toma); [applyCurrent] = con el logo y el sello ACTUALES del proyecto
+     * («Volver a estampar»), que pasan a ser los de la foto. [touchOriginal] = reescribir también los metadatos del
+     * original (al re-estampar en bloque NO: el original queda intacto, byte a byte).
+     */
+    suspend fun restamp(pid: String, fid: String, applyCurrent: Boolean = false, touchOriginal: Boolean = true): GeoPhotoMeta? = fileMutex.withLock { withContext(Dispatchers.IO) {
         val db = db(pid) ?: return@withContext null
         var m = db.fotos.firstOrNull { it.id == fid } ?: return@withContext null
         val inc = db.incidencias.firstOrNull { it.id == m.incidenciaId }
         val orig = originalFile(m).takeIf { it.isFile } ?: return@withContext null
         val p = db.proyecto
+        if (applyCurrent) m = m.copy(stampLogos = p.logos, stampCfg = p.stamp, logoVersion = p.logoVersion)
+        val cfg = m.stampCfg ?: p.stamp
         val photo = BitmapIO.decode(orig.absolutePath, 24_000_000)
-        val logos = loadLogos(p)
+        val logos = loadLogos(pid, m.stampLogos ?: p.logos)
         val (out, mapState) = try {
-            StampRenderer.render(photo, m, p, logos, tiles)
+            StampRenderer.render(photo, m, p, logos, tiles, cfgOverride = cfg)
         } finally {
             photo.recycle(); logos.forEach { it.recycle() }
         }
-        m = m.copy(mapState = if (p.stamp.fields.map && m.fix != null) mapState else MapState.OFF)
+        m = m.copy(mapState = if (cfg.fields.map && m.fix != null) mapState else MapState.OFF)
         val dst = stampedFile(m)
         val tmp = File(dst.parentFile, ".${dst.name}.tmp")
         try {
@@ -403,12 +571,55 @@ class GeoPhotoStore(private val context: Context) {
         } finally { out.recycle() }
         GeoMetadata.write(tmp, m, inc, p, cameraSource = orig)
         if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
-        GeoMetadata.write(orig, m, inc, p, normalizeOrientation = false)
-        // Solo el estado del mapa: el resto de los datos pudo cambiar mientras se dibujaba (formulario del lote)
-        val ms = m.mapState
-        edit(pid) { d -> d.copy(fotos = d.fotos.map { if (it.id == fid) it.copy(mapState = ms) else it }) }
+        if (touchOriginal) GeoMetadata.write(orig, m, inc, p, normalizeOrientation = false)
+        // Solo el estado del mapa y el sello usado: el resto pudo cambiar mientras se dibujaba (formulario del lote)
+        val done = m
+        edit(pid) { d ->
+            d.copy(fotos = d.fotos.map {
+                if (it.id == fid) it.copy(mapState = done.mapState, stampLogos = done.stampLogos, stampCfg = done.stampCfg, logoVersion = done.logoVersion) else it
+            })
+        }
         photo(pid, fid)
     } }
+
+    /** Progreso de «Volver a estampar» (null = nada en curso ni por mostrar). */
+    data class RestampProgress(val pid: String, val done: Int, val total: Int, val failed: Int = 0) {
+        val finished: Boolean get() = done >= total
+    }
+
+    private val _restampProgress = MutableStateFlow<RestampProgress?>(null)
+    val restampProgress: StateFlow<RestampProgress?> = _restampProgress.asStateFlow()
+    @Volatile private var restampJob: Job? = null
+
+    /**
+     * Vuelve a estampar [fids] con el logo y el sello ACTUALES del proyecto, en segundo plano y de una en una, desde
+     * los originales (que no se tocan). Los metadatos de la copia con sello se reescriben iguales salvo la versión del
+     * logo. Si ya había otro en curso, va detrás.
+     */
+    fun restampInBackground(pid: String, fids: List<String>): Job {
+        val prev = restampJob
+        val job = background.launch {
+            prev?.join()
+            restampAll(pid, fids)
+        }
+        restampJob = job
+        return job
+    }
+
+    /** Lo mismo que [restampInBackground], esperando a que termine. Devuelve cuántas se estamparon. */
+    suspend fun restampAll(pid: String, fids: List<String>): Int {
+        var ok = 0; var failed = 0
+        _restampProgress.value = RestampProgress(pid, 0, fids.size)
+        for ((i, fid) in fids.withIndex()) {
+            awaitProcessing(listOf(fid))
+            if (runCatching { restamp(pid, fid, applyCurrent = true, touchOriginal = false) }.getOrNull() != null) ok++ else failed++
+            _restampProgress.value = RestampProgress(pid, i + 1, fids.size, failed)
+        }
+        return ok
+    }
+
+    /** Oculta el aviso de «Volver a estampar» ya terminado. */
+    fun clearRestampProgress() { if (_restampProgress.value?.finished == true) _restampProgress.value = null }
 
     suspend fun deletePhoto(pid: String, fid: String) {
         jobs[fid]?.cancelAndJoin()

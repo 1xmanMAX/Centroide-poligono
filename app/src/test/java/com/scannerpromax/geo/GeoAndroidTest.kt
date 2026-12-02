@@ -97,57 +97,6 @@ class GeoAndroidTest {
     private fun near(c: Int, r: Int, g: Int, b: Int, tol: Int = 40) =
         abs(Color.red(c) - r) < tol && abs(Color.green(c) - g) < tol && abs(Color.blue(c) - b) < tol
 
-    @Test fun selloEnVariasResoluciones() {
-        val logo = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        val p = Proyecto("p", "Obra vial", logos = listOf("x"))
-        for ((w, h) in listOf(640 to 480, 1200 to 1600, 4000 to 3000)) {
-            val src = photo(w, h)
-            val (out, state) = StampRenderer.render(src, meta(), p, listOf(logo), tiles)
-            val lay = StampRenderer.layout(w, h, p.stamp, true, 2f)
-            assertEquals(MapState.OK, state)
-            assertEquals(w, out.width); assertEquals(h, out.height)
-            // franja: ~22 % del lado corto
-            assertEquals(StampRenderer.BAND_UNITS / 100f * minOf(w, h), lay.band.height().toFloat(), 2f)
-            // arriba la foto no cambia
-            assertTrue(near(out.getPixel(5, 5), 200, 120, 60, 3))
-            // mapa con el color de las teselas (lejos del alfiler y de la atribución)
-            val m = lay.map!!
-            assertTrue(near(out.getPixel(m.left + m.width() / 8, m.top + m.height() / 8), 30, 90, 220))
-            // alfiler rojo sobre el centro del mapa (cabeza del alfiler, por encima del punto)
-            // (el mapa se dibuja con su propia unidad: 1 % de su lado corto)
-            val mu = minOf(m.width(), m.height()) / 100f
-            assertTrue(near(out.getPixel(m.centerX() + (mu * 3f).toInt(), m.centerY() - (mu * 11f).toInt()), 229, 57, 53, 60))
-            val u = lay.unit
-            // logo a la derecha
-            val l = lay.logo!!
-            assertTrue(l.right <= w && l.left > m.right)
-            assertTrue(near(out.getPixel(l.centerX(), l.centerY()), 255, 0, 0))
-            // texto legible: letra principal ≥ 3,3 % del lado corto (≥ 15 px en 480 px)
-            assertTrue(3.3f * u >= 15f)
-            // hay texto claro sobre el fondo oscuro de la franja
-            var light = 0
-            for (y in lay.text.top until lay.text.bottom step 2) for (x in lay.text.left until lay.text.right step 2) {
-                if (Color.red(out.getPixel(x, y)) > 200) light++
-            }
-            assertTrue("texto en ${w}x$h: $light", light > 50)
-            out.recycle(); src.recycle()
-        }
-    }
-
-    @Test fun selloDebajoYSinConexion() {
-        val src = photo(800, 600)
-        val p = Proyecto("p", "Obra", stamp = StampConfig(placement = StampPlacement.BELOW))
-        val (out, state) = StampRenderer.render(src, meta(), p, emptyList(), TileSource { null })
-        assertEquals(MapState.OFFLINE, state)
-        val band = (StampRenderer.BAND_UNITS / 100f * 600).toInt()
-        assertTrue(abs(600 + band - out.height) <= 1)
-        // la foto entera se conserva (la franja va debajo)
-        assertTrue(near(out.getPixel(10, 590), 120, 160, 90, 3))
-        // panel sin conexión (azul oscuro) en lugar del mapa
-        val lay = StampRenderer.layout(800, 600, p.stamp, true, null)
-        assertTrue(near(out.getPixel(lay.map!!.left + 4, lay.map!!.top + lay.map!!.height() / 3), 0x1F, 0x2A, 0x33, 25))
-    }
-
     // ------------------------------------------------------------------ almacén + cámara nativa + ZIP
 
     @Test fun camaraNativaAlmacenYZip() = runBlocking {

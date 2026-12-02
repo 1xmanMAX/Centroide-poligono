@@ -65,7 +65,10 @@ object GeoMetadata {
         put("PhotoId", meta.id)
         put("Sequence", meta.numero.takeIf { it > 0 })
         put("PartidaName", p?.partida(meta.partida)?.nombre)
-        put("Entidad", p?.entidad); put("Contratista", p?.contratista); put("Cui", p?.cui); put("ProjectLocation", p?.ubicacion)
+        put("Entidad", p?.entidad); put("Contratista", p?.contratista); put("Supervision", p?.supervision); put("Cui", p?.cui)
+        put("ProjectLocation", p?.lugar)
+        // versión del logo con la que se estampó la copia con sello (sube al cambiar el logo del proyecto)
+        put("StampLogoVersion", meta.logoVersion ?: p?.logoVersion)
         meta.fix?.let { f ->
             put("Latitude", String.format(Locale.US, "%.7f", f.lat)); put("Longitude", String.format(Locale.US, "%.7f", f.lon))
             put("Altitude", f.altitude?.let { String.format(Locale.US, "%.1f", it) })

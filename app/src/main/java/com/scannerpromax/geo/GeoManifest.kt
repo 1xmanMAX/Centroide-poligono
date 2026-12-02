@@ -47,8 +47,8 @@ object GeoManifest {
             put("generado", JsonPrimitive(GeoMetadata.isoTime(nowMs, TimeZone.getTimeZone(zone))))
             put("generador", JsonPrimitive("ESCÁNER PRO MAX · Foto GPS"))
             put("proyecto", buildJsonObject {
-                put("obra", s(p.nombre)); put("entidad", s(p.entidad)); put("contratista", s(p.contratista))
-                put("cui", s(p.cui)); put("ubicacion", s(p.ubicacion))
+                put("obra", s(p.nombre)); put("entidad", s(p.entidad)); put("contratista", s(p.contratista)); put("supervision", s(p.supervision))
+                put("cui", s(p.cui)); put("ubicacion", s(p.lugar))
             })
             put("periodo", buildJsonObject {
                 put("nombre", s(range.nombre))
@@ -135,7 +135,7 @@ object GeoManifest {
 # Fotos de obra para el panel fotográfico — ${p.nombre}
 
 Exportado el $fecha con ESCÁNER PRO MAX (Foto GPS). Periodo: **$periodo**. Fotos: **$nFotos**. Incidencias: **$nInc**.
-${if (p.cui.isNotBlank()) "CUI: ${p.cui}. " else ""}${if (p.entidad.isNotBlank()) "Entidad: ${p.entidad}. " else ""}${if (p.contratista.isNotBlank()) "Contratista: ${p.contratista}. " else ""}${if (p.ubicacion.isNotBlank()) "Ubicación: ${p.ubicacion}." else ""}
+${if (p.cui.isNotBlank()) "CUI: ${p.cui}. " else ""}${if (p.entidad.isNotBlank()) "Entidad: ${p.entidad}. " else ""}${if (p.contratista.isNotBlank()) "Contratista: ${p.contratista}. " else ""}${if (p.supervision.isNotBlank()) "Supervisión: ${p.supervision}. " else ""}${if (p.lugar.isNotBlank()) "Ubicación: ${p.lugar}." else ""}
 
 Este ZIP NO es el panel fotográfico: contiene las fotos y TODOS sus datos para que una IA (u otra persona) lo redacte.
 
@@ -144,7 +144,7 @@ Este ZIP NO es el panel fotográfico: contiene las fotos y TODOS sus datos para 
 | Ruta | Contenido |
 |---|---|
 | `manifiesto.json` | Datos completos y legibles por máquina (esquema `$SCHEMA` v$SCHEMA_VERSION). **Fuente principal.** |
-| ${if (v == ExportVariant.BOTH) "`Con etiqueta/…` y `Sin etiqueta/…`" else "`Fotos/…`, `Incidencias/…`"} | Fotos ${v.label.lowercase()}. Con etiqueta = franja con mapa, UTM, fecha/hora y lugar; sin etiqueta = original intacto de la cámara. |
+| ${if (v == ExportVariant.BOTH) "`Con etiqueta/…` y `Sin etiqueta/…`" else "`Fotos/…`, `Incidencias/…`"} | Fotos ${v.label.lowercase()}. Con etiqueta = texto sobre la foto con UTM, fecha/hora y lugar, mapa pequeño y logo; sin etiqueta = original intacto de la cámara. |
 | `Fotos/<partida>/` | Fotos de cada partida (`Sin partida/` si no se indicó). |
 | `Incidencias/<ID tipo (inicio a fin)>/` | Fotos de cada incidencia o retraso (fases INICIO, SEGUIMIENTO, FIN). |
 ${if (paraIa) "| `para_ia/F0001.jpg…` | Copias reducidas (1600 px, JPEG 85) del original, con los mismos metadatos, para subirlas a una IA. |\n" else ""}| `indice.xlsx`, `indice_fotos.csv` | Índice para personas (CSV en UTF-8 con BOM, separador «;»). |
@@ -155,7 +155,7 @@ Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
 
 ## Campos de `manifiesto.json`
 
-- `proyecto`: obra, entidad, contratista, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
+- `proyecto`: obra, entidad, contratista, supervision, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
 - `partidas[]`: codigo, nombre.
 - `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
 - `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).

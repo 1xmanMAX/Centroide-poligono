@@ -35,6 +35,7 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
                 }
             },
             onManage = { entry.ifActive(nav) { nav.navigate(Routes.GEO) { launchSingleTop = true } } },
+            onEdit = { pid -> entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },
         )
     }
     composable(Routes.GEO_PROJECT, arguments = listOf(pidArg)) { entry ->
@@ -70,6 +71,8 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             onChangeProject = {
                 entry.ifActive(nav) { nav.navigate(Routes.GEO_PICK) { popUpTo(Routes.GEO_CAPTURE) { inclusive = true } } }
             },
+            // «Configurar proyecto» desde la cámara: al volver sigue la cámara con el mismo lote
+            onEditProject = { entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },
         )
     }
     composable(
