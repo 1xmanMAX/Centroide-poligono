@@ -156,6 +156,29 @@ class GeoDarkThemeTest {
         assertNotNull(bg)
     }
 
+    // ------------------------------------------------------------------ carpetas de obra en Inicio
+
+    private fun carpetas(dark: Boolean) {
+        val obras = listOf(
+            ObraCard("P1", "Proyecto Z", fotos = 12, sinDatos = 3, incidenciasAbiertas = 1, actividadMs = 2, ultimo = true),
+            ObraCard("P2", "Mejoramiento del Jr. Lima cuadra 5", fotos = 1, sinDatos = 0, incidenciasAbiertas = 0, actividadMs = 1, ultimo = false),
+        )
+        val bmp = render(dark) { ObrasSection(obras, onOpen = {}, onAll = {}, onNew = {}) }
+        val textos = listOf("Obras · Foto GPS", "Ver todas", "Proyecto Z", "12 fotos", "3 sin datos", "Mejoramiento", "1 foto", "Nueva obra")
+        // cada texto por separado (la tarjeta fusiona su semántica: se mide en el árbol sin fusionar)
+        fun node(t: String) = compose.onAllNodesWithText(t, substring = true, useUnmergedTree = true)[0].fetchSemanticsNode().boundsInWindow
+        val malos = textos.map { it to contrastIn(bmp, node(it)) }.filter { it.second < 4.5 }
+        assertTrue("Contraste < 4,5:1 (${if (dark) "oscuro" else "claro"}): " + malos.joinToString { "«${it.first}» %.2f".format(it.second) }, malos.isEmpty())
+        // el nombre va GRANDE: su primera línea es más alta que el texto secundario
+        val nombre = node("Mejoramiento").height
+        val sub = node("12 fotos").height
+        assertTrue("nombre $nombre > subtítulo $sub", nombre > sub * 1.3f)
+    }
+
+    @Test fun carpetasDeObraLegiblesEnOscuro() = carpetas(dark = true)
+
+    @Test fun carpetasDeObraLegiblesEnClaro() = carpetas(dark = false)
+
     // ------------------------------------------------------------------ botón «Tomar foto» de Inicio por canal
 
     @Test fun botonTomarFotoEnCanalLibre() {

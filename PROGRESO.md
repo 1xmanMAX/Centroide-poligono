@@ -433,3 +433,43 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
     esquinas), geo/GeoProjectEditTest (ida y vuelta, logo versionado, volver a estampar con original byte a byte igual, fotos
     antiguas, partidas renombrar/borrar, periodos, recorte); GeoDarkThemeTest (+chips frecuentes, aviso de re-estampado).
 - 2026-12-02: FUSIONADO libre-geofoto3 (Configurar proyecto: datos, logo versionado y recorte, sello por proyecto, partidas, periodos, archivar/eliminar, re-estampar opcional; sello con texto SOBRE la foto, mapa y logo en recuadros, contraste adaptativo). Libre 1.8.0 (versionCode 9), 757 tests OK. Falta probar en móvil.
+
+
+## En curso (2026-12-02): Foto GPS — carpetas en Home, flujo rápido, horizontal
+- Petición: proyectos como carpetas en Home (nombre grande, Tomar foto directo), menos pasos al capturar, fotos horizontales (4:3 por defecto), recorte horizontal de fotos verticales, mejoras extra.
+- Agente en worktree, rama `libre-geoflujo` (desde libre c2c0517), SUBIDA, SIN fusionar. Notas: /tmp/claude-0/bench/notes_geoflujo.md.
+- Al fusionar: merge en libre, versionCode 10 / 1.9.0, APK libre firmado (gradle.properties/versionCode NO tocados en la rama).
+- HECHO en la rama:
+  - **Inicio**: sección «Obras · Foto GPS» con una CARPETA por obra (nombre grande, nº de fotos, «N sin datos», incidencias abiertas),
+    ordenadas por uso (Proyecto.usadoMs), sin archivadas, filtradas por la búsqueda; «Nueva obra»; «Ver todas». Colores del tema
+    (probado claro/oscuro en GeoDarkThemeTest). ui/geo/GeoHome.kt, ui/home/HomeScreen.kt.
+  - **«Tomar foto» sin preguntar** (Routes.geoPick(auto=true)): último proyecto usado o el único → cámara directa; ninguno → crea
+    «Obra N (mes)» y abre la cámara; solo si hay varios y el último ya no existe se elige una vez (takePhotoTarget).
+  - **Carpeta de obra** (GeoProjectScreen): botón grande «Tomar foto» (abre la cámara de ESA obra), Exportar ZIP / Incidencias /
+    Configurar, «Últimos lotes», todas las fotos; GPS calentándose al entrar (GeoTrackerHub compartido, 60 s de gracia).
+  - **Menos toques**: aviso de ubicación solo la 1.ª vez; al salir sin rellenar ya no hay diálogo (aviso breve, quedan «Sin datos»);
+    lote ligero: descripción opcional con chips (frecuentes + recientes), partida recordada con chips rápidos y buscador,
+    «▸ Más datos» plegado, problema solo si se marca; botón principal «Guardar sin descripción y seguir» (1 toque).
+  - **Horizontal**: pantalla de la cámara fija en vertical, OrientationEventListener con histéresis → targetRotation de CameraX
+    (foto derecha con el teléfono de lado), sello derecho, controles que GIRAN (RotatingLayer). Formato por proyecto
+    (Proyecto.formato): «Horizontal 4:3» (por defecto) / «Horizontal 16:9» / «Original»; chip en la cámara y en Configurar.
+  - **Recorte de fotos verticales**: automático y centrado a la proporción del formato (CropMath); marco guía en la cámara +
+    «↻ Gira el teléfono para usar toda la foto»; «Ajustar encuadre» (lote, revisión, ficha de la foto): recuadro de proporción fija
+    que se mueve y redimensiona, «Centrar», cambiar formato. original.jpg NUNCA se toca; recorte.jpg = foto limpia recortada con
+    metadatos; foto.jpg = recorte + sello (el sello va DESPUÉS). Re-estampar respeta el recorte. XMP geofoto:OutputFormat/Crop/
+    CropMode. ZIP (con/sin etiqueta, para_ia/) usa la foto recortada; manifiesto con «formato» y «recorte» (x, y, ancho, alto,
+    proporción, modo automatico_centrado/manual).
+  - **Extras**: precisión GPS, hápticos al disparar, contador «Siguiente (n)», «↶ Deshacer» la última, disparo con las teclas de
+    volumen/cámara (MainActivity.dispatchKeyEvent → HardwareShutter), renombrar la obra desde la cámara.
+- Toques (Inicio → foto guardada, proyecto ya existente, permisos ya dados):
+  - ANTES: Tomar foto (1) → tocar proyecto (2) → «Abrir la cámara» (3) → disparar (4) → Siguiente (5) → partida/descripción
+    (≥2) → Guardar (8). Salir sin rellenar: diálogo «Fotos sin datos» (+1). Sin permiso: aviso previo SIEMPRE (+1).
+  - AHORA: Tomar foto (1) → disparar (2) → Siguiente (3) → «Guardar sin descripción y seguir» (4), o chip de descripción + Guardar (5).
+    Desde la carpeta: Tomar foto → cámara directa. ✕ sale sin diálogo. Aviso de ubicación solo la primera vez.
+- Tests: 780 (10 omitidos), 0 fallos: geo/CropMathTest (centrado, clamp, mover, redimensionar, rotaciones vs píxeles, histéresis,
+  targetRotation, compatibilidad JSON), geo/GeoCropStoreTest (Robolectric: orientación 0/90/180/270 + sello abajo-izq., recorte
+  automático 900×1200→900×675, Ajustar encuadre 16:9 + re-estampar + Original, ZIP y manifiesto con recorte, obra rápida),
+  ui/geo/GeoHomeLogicTest, GeoDarkThemeTest (+carpetas). Ejemplos: scratchpad/stamps/1_*, 2_*, 3_*.
+- Riesgos / falta probar en móvil: rotación real de CameraX y EXIF con extensiones del fabricante; toques en la capa girada;
+  teclas de volumen; bloqueo en vertical; batería del GPS compartido; pantalla negra breve del «auto»; proyectos existentes pasan a
+  4:3 por defecto → sus NUEVAS fotos verticales se recortan (las antiguas no cambian).

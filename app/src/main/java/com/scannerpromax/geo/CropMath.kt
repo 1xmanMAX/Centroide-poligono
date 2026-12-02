@@ -129,7 +129,8 @@ object CropMath {
         val roomW = if (sx > 0) 1f - ax else ax
         val roomH = if (sy > 0) 1f - ay else ay
         val minW = (MIN_FRACTION * min(1f, ratio / imgRatio)).coerceAtLeast(0.02f)
-        fw = fw.coerceIn(min(minW, roomW), min(roomW, roomH / k))
+        val hi = min(roomW, roomH / k)
+        fw = fw.coerceIn(min(minW, hi), hi)
         val fh = fw * k
         val l = if (sx > 0) ax else ax - fw
         val t = if (sy > 0) ay else ay - fh
