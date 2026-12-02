@@ -73,9 +73,10 @@ class GeoDarkThemeTest {
     private fun ratio(a: Int, b: Int): Double { val x = lum(a) + 0.05; val y = lum(b) + 0.05; return max(x, y).toDouble() / min(x, y) }
 
     /** Contraste trazo/fondo dentro del rectángulo del texto [text] (en la ventana). */
-    private fun contrastOf(bmp: Bitmap, text: String): Double {
-        val node = compose.onAllNodesWithText(text, substring = true)[0].fetchSemanticsNode()
-        val r = node.boundsInWindow
+    private fun contrastOf(bmp: Bitmap, text: String): Double =
+        contrastIn(bmp, compose.onAllNodesWithText(text, substring = true)[0].fetchSemanticsNode().boundsInWindow)
+
+    private fun contrastIn(bmp: Bitmap, r: androidx.compose.ui.geometry.Rect): Double {
         val x0 = r.left.toInt().coerceIn(0, bmp.width - 1); val x1 = r.right.toInt().coerceIn(x0 + 1, bmp.width)
         val y0 = r.top.toInt().coerceIn(0, bmp.height - 1); val y1 = r.bottom.toInt().coerceIn(y0 + 1, bmp.height)
         val px = IntArray((x1 - x0) * (y1 - y0)); bmp.getPixels(px, 0, x1 - x0, x0, y0, x1 - x0, y1 - y0)
@@ -112,6 +113,25 @@ class GeoDarkThemeTest {
     @Test fun formularioDelLoteLegibleEnOscuro() = checkAll(dark = true)
 
     @Test fun formularioDelLoteLegibleEnClaro() = checkAll(dark = false)
+
+    /** «Todo normal» seleccionado (blanco sobre verde) y la cámara: botones sobre fondo oscuro translúcido. */
+    @Test fun botonesNormalProblemaLegibles() {
+        val bmp = render(dark = true) {
+            androidx.compose.foundation.layout.Column {
+                ProblemToggle(ShootControlsState(false, null, emptyList(), {}, {}), onDark = false)
+                Box(Modifier.background(Color(0xFF6A7A50))) { // «foto» de fondo, como en la cámara
+                    ProblemToggle(ShootControlsState(true, "I1", listOf(abierta), {}, {}), onDark = true)
+                }
+            }
+        }
+        for (t in listOf("Todo normal", "Hay un problema", "Nueva incidencia", "Sigue INC-001")) {
+            compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().indices.forEach { i ->
+                val r = compose.onAllNodesWithText(t, substring = true)[i].fetchSemanticsNode().boundsInWindow
+                val c = contrastIn(bmp, r)
+                assertTrue("«$t» %.2f".format(c), c >= 4.5)
+            }
+        }
+    }
 
     /** El color de texto por defecto del tema ya no es el negro de fábrica de Compose. */
     @Test fun colorDeTextoPorDefectoDelTema() {

@@ -394,4 +394,17 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   Inicio «Foto GPS (obras)» y «FOTO GPS» en el selector de modos de la cámara. Notas: /tmp/claude-0/bench/notes_geofoto.md.
   Falta: probar en móvil (apps de cámara de varias marcas, GPS con la cámara en primer plano, brújula, Geocoder sin GMS).
 - 2026-12-01: FUSIONADO libre-geofoto (Foto GPS: proyectos, cámara nativa, sello mapa+UTM+fecha/hora+lugar+logo, metadatos XMP/EXIF, incidencias, ZIP para IA). Libre 1.6.0 (versionCode 7), release firmada, 737 tests OK. Falta probar en móvil.
-- 2026-12-02: EN CURSO libre-geofoto2 (agente): botón «Foto GPS» junto a Escanear en Inicio → elegir proyecto → cámara propia (CameraX con extensiones del fabricante) con botones «Todo normal»/«Hay un problema», varias fotos y «Siguiente» → un formulario para todo el lote; opción «Usar la cámara del teléfono».
+- 2026-12-02: libre-geofoto2 (agente, rama `libre-geofoto2` desde `libre`, subida; SIN fusionar): FLUJO RÁPIDO de Foto GPS
+  (petición del usuario: «tomar ya, datos después»). Inicio: botón «Tomar foto» junto a «Escanear» (solo canal libre) →
+  elegir proyecto (último usado primero y preseleccionado; «Nuevo proyecto» solo con el nombre) → cámara PROPIA (CameraX
+  con la extensión del fabricante AUTO/HDR y NOCHE con poca luz, calidad máxima, flash, zoom, toque para enfocar) con
+  GPS en vivo, «Todo normal» / «Hay un problema» (incidencia nueva o una abierta), tira del lote (tocar = revisar o
+  borrar), disparador y «Siguiente» → UN formulario para todo el lote (partida con buscador y última usada, descripción
+  corta/detallada, progresiva, etiquetas; con problema: tipo, nueva/abierta, fase INICIO/SEGUIMIENTO/FIN —FIN cierra—,
+  partidas afectadas, descripción) → «Guardar y seguir tomando» o «Guardar y terminar» (galería). Cada foto se registra
+  al instante «Sin datos» y su sello/metadatos se preparan en segundo plano; si se sale sin rellenar, la galería y el
+  selector avisan («N sin datos», «Completar» por lote). Ajuste «Usar la cámara del teléfono» (por defecto NO): cámara
+  del sistema con pantalla intermedia con los mismos botones. Manifiesto/XMP: lote y sin_datos. MODO OSCURO: los `Text`
+  sin color salían NEGROS (LocalContentColor de fábrica de Compose): EscanerTheme/ForcedDarkTheme dan onBackground a
+  toda la app; test de contraste en píxeles ≥ 4,5:1 (GeoDarkThemeTest). Notas: /tmp/claude-0/bench/notes_geofoto.md.
+  Falta: probar en móvil (extensiones por marca, NOCHE, GPS con la cámara propia, fluidez del disparo seguido).

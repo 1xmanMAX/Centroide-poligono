@@ -118,7 +118,7 @@ import kotlin.math.roundToInt
 private val fixJson = Json { ignoreUnknownKeys = true }
 
 /** Colores fijos de los botones Normal/Problema (sobre la cámara y en las listas, con texto de contraste ≥ 4,5:1). */
-internal val NormalGreen = Color(0xFF1E8E3E)
+internal val NormalGreen = Color(0xFF137333)
 internal val ProblemOrange = Color(0xFFFFA000)
 
 /** App de cámara del teléfono (sistema primero), sin contar esta app (que también atiende IMAGE_CAPTURE). */
