@@ -37,6 +37,12 @@ data class Partida(val codigo: String, val nombre: String = "") {
     val etiqueta: String get() = if (nombre.isBlank()) codigo else "$codigo $nombre"
 }
 
+/** Partidas pegadas del presupuesto: una por línea, «código nombre» (código = hasta el primer espacio o tabulador). */
+fun parsePartidas(text: String): List<Partida> = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
+    val i = line.indexOfFirst { it == ' ' || it == '\t' }
+    if (i < 0) Partida(line) else Partida(line.substring(0, i).trim(), line.substring(i + 1).trim())
+}.distinctBy { it.codigo }
+
 /** Periodo de valorización (mes o rango). Fechas en días desde 1970 (zona horaria local), ambos incluidos. */
 @Serializable
 data class Periodo(val id: String, val nombre: String, val desdeDia: Long, val hastaDia: Long) {
@@ -62,25 +68,44 @@ data class StampFields(
     val location: Boolean = true,
 )
 
-@Serializable enum class StampPlacement(val label: String) { OVERLAY("Sobre la foto (parte inferior)"), BELOW("Franja debajo de la foto") }
-@Serializable enum class StampSize(val label: String, val scale: Float) { SMALL("Pequeño", 0.8f), MEDIUM("Mediano", 1f), LARGE("Grande", 1.3f) }
-@Serializable enum class LogoPosition(val label: String) { RIGHT("Derecha"), LEFT("Izquierda (junto al mapa)") }
-@Serializable enum class StampTheme(val label: String, val background: Int, val text: Int, val accent: Int) {
-    DARK("Oscuro", 0xD9101418.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFD60A.toInt()),
-    LIGHT("Claro", 0xE6FFFFFF.toInt(), 0xFF111111.toInt(), 0xFF0A57C2.toInt()),
-    BLUE("Azul institucional", 0xE60B2A4A.toInt(), 0xFFFFFFFF.toInt(), 0xFF7FD1FF.toInt()),
+/** Esquina de la foto donde va el texto del sello (o el logo). */
+@Serializable enum class StampCorner(val label: String) {
+    BOTTOM_LEFT("Abajo izquierda"), BOTTOM_RIGHT("Abajo derecha"), TOP_LEFT("Arriba izquierda"), TOP_RIGHT("Arriba derecha");
+
+    val bottom: Boolean get() = this == BOTTOM_LEFT || this == BOTTOM_RIGHT
+    val left: Boolean get() = this == BOTTOM_LEFT || this == TOP_LEFT
+
+    /** La esquina de arriba/abajo del mismo lado (para que el logo no tape el texto). */
+    fun flippedVertically(): StampCorner = when (this) {
+        BOTTOM_LEFT -> TOP_LEFT; BOTTOM_RIGHT -> TOP_RIGHT; TOP_LEFT -> BOTTOM_LEFT; TOP_RIGHT -> BOTTOM_RIGHT
+    }
 }
 
-/** Aspecto del sello (por proyecto). */
+/** Tamaño del texto del sello: la unidad es el 1 % del lado corto de la foto × [scale]. */
+@Serializable enum class StampSize(val label: String, val scale: Float) { SMALL("Pequeño", 0.8f), MEDIUM("Mediano", 1f), LARGE("Grande", 1.3f) }
+
+/** Alto del mapa pequeño (en % del lado corto de la foto; ancho = 1,3 × alto). */
+@Serializable enum class MapSize(val label: String, val units: Float) { SMALL("Pequeño", 13f), MEDIUM("Mediano", 17f), LARGE("Grande", 22f) }
+
+/**
+ * Aspecto del sello (por proyecto). El texto va ENCIMA de la foto (blanco con contorno y sombra oscuros; la imagen no
+ * cambia de tamaño), en la esquina [textCorner], con el mapa pequeño al lado; el logo en [logoCorner]. [scrim] =
+ * degradado translúcido suave detrás del texto siempre (sin él solo aparece, y más suave, cuando el fondo es claro o
+ * muy recargado). (Los campos antiguos `placement`, `theme` y `logoPosition` se ignoran al leer.)
+ */
 @Serializable
 data class StampConfig(
     val fields: StampFields = StampFields(),
-    val placement: StampPlacement = StampPlacement.OVERLAY,
     val size: StampSize = StampSize.MEDIUM,
-    val logoPosition: LogoPosition = LogoPosition.RIGHT,
-    val theme: StampTheme = StampTheme.DARK,
+    val textCorner: StampCorner = StampCorner.BOTTOM_LEFT,
+    val logoCorner: StampCorner = StampCorner.TOP_RIGHT,
+    val mapSize: MapSize = MapSize.MEDIUM,
+    val scrim: Boolean = false,
     val mapZoom: Int = 17,
-)
+) {
+    /** Esquina real del logo: nunca la misma que la del texto. */
+    val effectiveLogoCorner: StampCorner get() = if (logoCorner == textCorner) logoCorner.flippedVertically() else logoCorner
+}
 
 /** Proyecto / obra: datos del expediente, logos, partidas y periodos de valorización. */
 @Serializable
@@ -89,10 +114,21 @@ data class Proyecto(
     val nombre: String,
     val entidad: String = "",
     val contratista: String = "",
+    val supervision: String = "",
     val cui: String = "",
+    /** Ubicación en texto («Distrito, Provincia, Región»): se recompone desde los tres campos al editarlos. */
     val ubicacion: String = "",
-    /** Logos (relativos a la carpeta del proyecto: logos/xxx.png), en el orden en que se dibujan. */
+    val distrito: String = "",
+    val provincia: String = "",
+    val region: String = "",
+    /**
+     * Logos ACTUALES (relativos a la carpeta del proyecto: logos/xxx.png), en el orden en que se dibujan. Cambiar,
+     * recortar o quitar un logo crea un archivo nuevo y sube [logoVersion]; los archivos antiguos se conservan mientras
+     * alguna foto los use (cada foto guarda en [GeoPhotoMeta.stampLogos] los logos con los que se estampó).
+     */
     val logos: List<String> = emptyList(),
+    /** Versión de los logos (sube con cada cambio); se anota en los metadatos de cada foto estampada. */
+    val logoVersion: Int = 1,
     val partidas: List<Partida> = emptyList(),
     val periodos: List<Periodo> = emptyList(),
     val stamp: StampConfig = StampConfig(),
@@ -102,8 +138,20 @@ data class Proyecto(
     val ultimoNumeroIncidencia: Int = 0,
     /** Última partida elegida en el formulario del lote (se preselecciona en el siguiente). */
     val ultimaPartida: String? = null,
+    /** Descripciones frecuentes: se ofrecen con un toque en el formulario del lote. */
+    val descripcionesFrecuentes: List<String> = emptyList(),
+    /** Archivado: no sale al elegir proyecto para tomar fotos (sus fotos se conservan). */
+    val archivado: Boolean = false,
 ) {
     fun partida(codigo: String?): Partida? = codigo?.let { c -> partidas.firstOrNull { it.codigo == c } }
+
+    /** Lugar del proyecto para el sello: distrito, provincia y región si se rellenaron; si no, [ubicacion]. */
+    val lugar: String get() = joinLugar(distrito, provincia, region).ifBlank { ubicacion.trim() }
+
+    companion object {
+        fun joinLugar(distrito: String, provincia: String, region: String): String =
+            listOf(distrito, provincia, region).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ")
+    }
 }
 
 @Serializable enum class TipoIncidencia(val label: String) {
@@ -185,6 +233,14 @@ data class GeoPhotoMeta(
     val loteId: String? = null,
     /** Aún sin datos (el formulario del lote no se rellenó): se avisa en la galería para completarlo. */
     val sinDatos: Boolean = false,
+    /**
+     * Sello con el que se estampó (o se estampará) esta foto: logos, ajustes y versión del logo del proyecto en ese
+     * momento. Así, cambiar el logo o el sello del proyecto no altera las fotos ya tomadas (ni al re-estamparlas por
+     * el mapa) salvo que el usuario elija «Volver a estampar». null = foto antigua: se usa lo del proyecto.
+     */
+    val stampLogos: List<String>? = null,
+    val stampCfg: StampConfig? = null,
+    val logoVersion: Int? = null,
 ) {
     /** Diferencia reloj del dispositivo − hora GNSS (ms); null sin hora GNSS. */
     val clockDiffMs: Long? get() = gnssTimeMs?.let { captureTimeMs - it }

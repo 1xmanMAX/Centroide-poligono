@@ -210,6 +210,7 @@ internal fun GeoBatchScreen(
         batchFormItems(
             state = state,
             partidas = p.partidas,
+            frecuentes = p.descripcionesFrecuentes,
             abiertas = db.incidencias.filter { it.abierta || it.id == state.incidencia },
             onNewPartida = { code ->
                 scope.launch {
@@ -238,12 +239,17 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.batchFormItems(
     partidas: List<Partida>,
     abiertas: List<Incidencia>,
     onNewPartida: (String) -> Unit,
+    frecuentes: List<String> = emptyList(),
 ) {
     item { PartidaPicker(state, partidas, onNewPartida) }
     item {
         SectionLabel("Descripción (igual para todas las fotos)")
         Card {
             OutlinedTextField(state.ref, { state.ref = it }, label = { Text("Descripción corta (eje, frente, elemento…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            // descripciones frecuentes del proyecto (Configurar proyecto): un toque las pone
+            if (frecuentes.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                frecuentes.forEach { d -> FilterChip(state.ref == d, { state.ref = if (state.ref == d) "" else d }, { Text(d, maxLines = 1) }) }
+            }
             OutlinedTextField(state.desc, { state.desc = it }, label = { Text("Descripción detallada (opcional)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(state.prog, { state.prog = it }, label = { Text("Progresiva (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(state.tags, { state.tags = it }, label = { Text("Etiquetas (separadas por comas)") }, singleLine = true, modifier = Modifier.fillMaxWidth())

@@ -57,12 +57,8 @@ import com.scannerpromax.geo.GeoPhotoMeta
 import com.scannerpromax.geo.GeoPhotoStore
 import com.scannerpromax.geo.Incidencia
 import com.scannerpromax.geo.LatLonFormat
-import com.scannerpromax.geo.LogoPosition
 import com.scannerpromax.geo.MapState
 import com.scannerpromax.geo.Partida
-import com.scannerpromax.geo.StampPlacement
-import com.scannerpromax.geo.StampSize
-import com.scannerpromax.geo.StampTheme
 import com.scannerpromax.geo.TipoIncidencia
 import com.scannerpromax.ui.components.AppIcons
 import com.scannerpromax.ui.components.InsetGroup
@@ -90,8 +86,10 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
         onBack = onBack,
         bottom = { Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth()) { Text("Nuevo proyecto / obra") } },
     ) {
-        val list = dbs.values.sortedByDescending { it.proyecto.creadoMs }
-        if (list.isEmpty()) item {
+        val all = dbs.values.sortedByDescending { it.proyecto.creadoMs }
+        val list = all.filterNot { it.proyecto.archivado }
+        val archived = all.filter { it.proyecto.archivado }
+        if (all.isEmpty()) item {
             Centered {
                 Text(
                     "Crea un proyecto (obra) con sus partidas y logos. Las fotos se toman con la cámara del teléfono y se les añade " +
@@ -100,8 +98,8 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
                 )
             }
         }
-        item {
-            InsetGroup(header = if (list.isEmpty()) null else "Proyectos") {
+        if (list.isNotEmpty()) item {
+            InsetGroup(header = "Proyectos") {
                 list.forEach { db ->
                     val p = db.proyecto
                     val open = db.incidencias.count { it.abierta }
@@ -116,6 +114,19 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
                             ).joinToString(" · "),
                             icon = AppIcons.Folder,
                             onClick = { store.updateSettings { it.copy(proyectoActivo = p.id) }; onOpen(p.id) },
+                        )
+                    }
+                }
+            }
+        }
+        if (archived.isNotEmpty()) item {
+            Gap(8)
+            InsetGroup(header = "Archivados", footer = "No salen al elegir proyecto para tomar fotos. Para recuperarlos: Configurar › Archivado.") {
+                archived.forEach { db ->
+                    item {
+                        NavigationRow(
+                            title = db.proyecto.nombre, subtitle = "${db.fotos.size} fotos", icon = AppIcons.Folder,
+                            iconTint = MaterialTheme.ui.secondaryLabel, onClick = { onOpen(db.proyecto.id) },
                         )
                     }
                 }
@@ -183,10 +194,15 @@ internal fun GeoProjectScreen(
         title = p.nombre,
         subtitle = listOfNotNull(p.entidad.takeIf { it.isNotBlank() }, p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" }).joinToString(" · ").ifBlank { null },
         onBack = onBack,
+        actions = { TextButton(onClick = onEdit) { Text("Configurar") } },
         bottom = {
             Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Tomar fotos") }
         },
     ) {
+        item { RestampBanner(store, pid) }
+        if (p.archivado) item {
+            Card { Text("Proyecto archivado: no sale al elegir proyecto para tomar fotos. Recupéralo en «Configurar».", color = MaterialTheme.ui.secondaryLabel) }
+        }
         val pendientes = db.lotesSinDatos()
         if (pendientes.isNotEmpty()) item {
             SectionLabel("Fotos sin datos")
@@ -214,7 +230,7 @@ internal fun GeoProjectScreen(
             InsetGroup {
                 item { NavigationRow("Incidencias y retrasos", onIncidents, icon = AppIcons.Warning, value = if (open > 0) "$open abiertas" else "${db.incidencias.size}") }
                 item { NavigationRow("Exportar ZIP (fotos + datos para IA)", { exporting = true }, icon = AppIcons.Export) }
-                item { NavigationRow("Datos del proyecto, partidas y sello", onEdit, icon = AppIcons.Settings) }
+                item { NavigationRow("Configurar proyecto", onEdit, icon = AppIcons.Settings, subtitle = "Datos, logo, sello, partidas y periodos") }
             }
         }
         item {
@@ -605,123 +621,3 @@ private fun IncidentDialog(
     )
 }
 
-// =====================================================================================================  datos del proyecto
-
-@Composable
-internal fun GeoProjectEditScreen(container: AppContainer, pid: String, onBack: () -> Unit, onDeleted: () -> Unit) {
-    val ctx = LocalContext.current
-    val store = container.geoPhotos
-    val dbs by store.dbs.collectAsState()
-    val db = dbs[pid] ?: return
-    val p = db.proyecto
-    val scope = rememberCoroutineScope()
-    var nombre by rememberSaveable(pid) { mutableStateOf(p.nombre) }
-    var entidad by rememberSaveable(pid) { mutableStateOf(p.entidad) }
-    var contratista by rememberSaveable(pid) { mutableStateOf(p.contratista) }
-    var cui by rememberSaveable(pid) { mutableStateOf(p.cui) }
-    var ubicacion by rememberSaveable(pid) { mutableStateOf(p.ubicacion) }
-    var partidasText by rememberSaveable(pid) { mutableStateOf(p.partidas.joinToString("\n") { it.etiqueta }) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    val pickLogo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) scope.launch { if (!store.addLogo(pid, uri)) toast(ctx, "No se pudo leer la imagen") }
-    }
-    fun saveTexts() = scope.launch {
-        val parts = partidasText.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
-            val code = line.substringBefore(' ').trim()
-            Partida(code, line.substringAfter(' ', "").trim())
-        }.distinctBy { it.codigo }
-        store.updateProject(pid) {
-            it.copy(nombre = nombre.trim().ifEmpty { it.nombre }, entidad = entidad.trim(), contratista = contratista.trim(), cui = cui.trim(), ubicacion = ubicacion.trim(), partidas = parts)
-        }
-    }
-    BackHandler { saveTexts(); onBack() }
-    GeoListScreen(title = "Datos del proyecto", onBack = { saveTexts(); onBack() }) {
-        item {
-            SectionLabel("Obra")
-            Card {
-                OutlinedTextField(nombre, { nombre = it }, label = { Text("Nombre de la obra") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(entidad, { entidad = it }, label = { Text("Entidad") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(contratista, { contratista = it }, label = { Text("Contratista") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(cui, { cui = it }, label = { Text("CUI") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(ubicacion, { ubicacion = it }, label = { Text("Ubicación (distrito, provincia, región)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("La ubicación se imprime en el sello cuando el teléfono no puede obtener la dirección.", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        item {
-            SectionLabel("Partidas / actividades")
-            Card {
-                OutlinedTextField(
-                    partidasText, { partidasText = it }, minLines = 4, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Una por línea: código y nombre") },
-                    placeholder = { Text("02.01.03 Concreto f'c=210 en zapatas\n03.01 Encofrado y desencofrado") },
-                )
-                Text("Puedes pegar la lista del presupuesto. Se guardan al salir.", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        item {
-            SectionLabel("Periodos (valorizaciones)")
-            Card {
-                p.periodos.forEach { pe ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${pe.nombre}  (${pe.desde} a ${pe.hasta})", modifier = Modifier.weight(1f))
-                        TextButton(onClick = { scope.launch { store.updateProject(pid) { it.copy(periodos = it.periodos - pe) } } }) { Text("Quitar") }
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val now = YearMonth.now()
-                    listOf(now.minusMonths(1), now, now.plusMonths(1)).forEach { ym ->
-                        OutlinedButton(onClick = { scope.launch { store.addMonth(pid, ym) } }) { Text("+ " + GeoPhotoStore.monthName(ym)) }
-                    }
-                }
-            }
-        }
-        item {
-            SectionLabel("Logos (en el sello)")
-            Card {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    p.logos.forEach { rel ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            FileImage(File(store.projectDir(pid), rel), Modifier.size(72.dp), crop = false)
-                            TextButton(onClick = { scope.launch { store.removeLogo(pid, rel) } }) { Text("Quitar") }
-                        }
-                    }
-                }
-                OutlinedButton(onClick = { pickLogo.launch("image/*") }) { Text("Añadir logo de la galería") }
-            }
-        }
-        item {
-            val st = p.stamp
-            fun upd(f: (com.scannerpromax.geo.StampConfig) -> com.scannerpromax.geo.StampConfig) = scope.launch { store.updateProject(pid) { it.copy(stamp = f(it.stamp)) } }
-            InsetGroup(header = "Sello visible en la foto", footer = "La foto solo muestra el mapa, la coordenada UTM, la fecha y hora, el lugar y el logo. Partida, N°, incidencia y descripciones van en los metadatos.") {
-                item { ToggleRow("Mapa con el punto", st.fields.map, { v -> upd { it.copy(fields = it.fields.copy(map = v)) } }) }
-                item { ToggleRow("Coordenada UTM (WGS84)", st.fields.utm, { v -> upd { it.copy(fields = it.fields.copy(utm = v)) } }) }
-                item { ToggleRow("Fecha y hora", st.fields.dateTime, { v -> upd { it.copy(fields = it.fields.copy(dateTime = v)) } }) }
-                item { ToggleRow("Lugar (dirección o ubicación de la obra)", st.fields.location, { v -> upd { it.copy(fields = it.fields.copy(location = v)) } }) }
-                item { ToggleRow("Logo de la institución", st.fields.logos, { v -> upd { it.copy(fields = it.fields.copy(logos = v)) } }) }
-            }
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Posición", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { StampPlacement.entries.forEach { v -> FilterChip(st.placement == v, { upd { it.copy(placement = v) } }, { Text(v.label) }) } }
-                Text("Tamaño", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { StampSize.entries.forEach { v -> FilterChip(st.size == v, { upd { it.copy(size = v) } }, { Text(v.label) }) } }
-                Text("Colores", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { StampTheme.entries.forEach { v -> FilterChip(st.theme == v, { upd { it.copy(theme = v) } }, { Text(v.label) }) } }
-                Text("Logo", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { LogoPosition.entries.forEach { v -> FilterChip(st.logoPosition == v, { upd { it.copy(logoPosition = v) } }, { Text(v.label) }) } }
-                Text("Zoom del mapa: ${st.mapZoom} (${if (st.mapZoom >= 17) "calles" else "barrio"})", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { (14..19).forEach { z -> FilterChip(st.mapZoom == z, { upd { it.copy(mapZoom = z) } }, { Text("$z") }) } }
-            }
-        }
-        item {
-            Gap(16)
-            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Eliminar proyecto", color = MaterialTheme.ui.red) }
-        }
-    }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text("¿Eliminar «${p.nombre}»?") },
-        text = { Text("Se borran sus ${db.fotos.size} fotos (con sello y originales) e incidencias. Exporta antes un ZIP si las necesitas.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { store.deleteProject(pid); onDeleted() } }) { Text("Eliminar", color = MaterialTheme.ui.red) } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
-    )
-}

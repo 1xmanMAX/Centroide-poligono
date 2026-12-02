@@ -49,6 +49,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -100,6 +102,8 @@ import com.scannerpromax.geo.GeoPhotoMeta
 import com.scannerpromax.geo.GeoPhotoStore
 import com.scannerpromax.geo.Incidencia
 import com.scannerpromax.geo.Lote
+import com.scannerpromax.geo.Proyecto
+import com.scannerpromax.geo.ProyectoDb
 import com.scannerpromax.geo.StampRenderer
 import com.scannerpromax.ui.camera.CameraEngine
 import com.scannerpromax.ui.camera.FlashSetting
@@ -173,6 +177,7 @@ internal fun GeoShootScreen(
     onBack: () -> Unit,
     onNext: (String) -> Unit,
     onChangeProject: () -> Unit,
+    onEditProject: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val store = container.geoPhotos
@@ -283,16 +288,18 @@ internal fun GeoShootScreen(
             onShot = { file, atShot, heading, time -> register(file, atShot, heading, time, FuenteFoto.NATIVA, waitFix = false) },
             onPermission = { showDisclosure = true },
             onReview = { review = it }, onNext = ::next, onClose = ::leave, onChangeProject = onChangeProject,
+            onEditProject = onEditProject,
         )
     } else {
         ForcedDarkTheme {
             InAppGeoCamera(
-                container, p.nombre, live, hasPerm, loteFotos, processing, pendingRegs, controls,
+                container, p, db, live, hasPerm, loteFotos, processing, pendingRegs, controls,
                 onShot = { file, time ->
                     register(file, tracker.fixForCapture(false), tracker.state.value.headingDeg, time, FuenteFoto.INTERNA, waitFix = hasPerm && live.providersEnabled)
                 },
                 onPermission = { showDisclosure = true },
                 onReview = { review = it }, onNext = ::next, onClose = ::leave, onChangeProject = onChangeProject,
+                onEditProject = onEditProject,
                 onNoCamera = { store.updateSettings { it.copy(camaraTelefono = true) } },
             )
         }
@@ -509,7 +516,8 @@ private fun OverlayChip(text: String, active: Boolean = false, onClick: (() -> U
 @Composable
 private fun InAppGeoCamera(
     container: AppContainer,
-    projectName: String,
+    project: Proyecto,
+    projectDb: ProyectoDb,
     live: GeoLiveState,
     hasPerm: Boolean,
     fotos: List<GeoPhotoMeta>,
@@ -522,8 +530,10 @@ private fun InAppGeoCamera(
     onNext: () -> Unit,
     onClose: () -> Unit,
     onChangeProject: () -> Unit,
+    onEditProject: () -> Unit,
     onNoCamera: () -> Unit,
 ) {
+    val projectName = project.nombre
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val density = LocalDensity.current
@@ -549,6 +559,8 @@ private fun InAppGeoCamera(
     var nightManualOff by rememberSaveable { mutableStateOf(false) }
     var focusAt by remember { mutableStateOf<Offset?>(null) }
     val shutterFlash = remember { Animatable(0f) }
+    var showStamp by rememberSaveable { mutableStateOf(true) }
+    var projectMenu by remember { mutableStateOf(false) }
 
     if (camPerm) DisposableEffect(engine) {
         engine.detectionEnabled = false
@@ -598,6 +610,8 @@ private fun InAppGeoCamera(
             val r = with(density) { 36.dp.toPx() }
             Box(Modifier.offset { IntOffset((o.x - r).roundToInt(), (o.y - r).roundToInt()) }.size(72.dp).border(2.dp, Color(0xFFFFD60A), CircleShape))
         }
+        // vista previa del sello tal como saldrá en la foto (texto encima, mapa pequeño y logo)
+        if (camPerm && showStamp) StampPreviewOverlay(store, project, projectDb, live, preview, info?.let { it.width to it.height })
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = shutterFlash.value }.background(Color.White))
 
         // ---------------------------------------------------------------- arriba: cerrar, proyecto, GPS, flash, mejora
@@ -609,10 +623,16 @@ private fun InAppGeoCamera(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OverlayChip("✕ Cerrar", onClick = onClose)
-                Text(
-                    "📁 $projectName", style = OverlayText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).clickable(onClick = onChangeProject).padding(vertical = 6.dp),
-                )
+                Box(Modifier.weight(1f)) {
+                    Text(
+                        "📁 $projectName ▾", style = OverlayText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(onClickLabel = "Opciones del proyecto") { projectMenu = true }.padding(vertical = 6.dp),
+                    )
+                    DropdownMenu(expanded = projectMenu, onDismissRequest = { projectMenu = false }) {
+                        DropdownMenuItem(text = { Text("Configurar proyecto (logo, sello, partidas…)") }, onClick = { projectMenu = false; onEditProject() })
+                        DropdownMenuItem(text = { Text("Cambiar de proyecto") }, onClick = { projectMenu = false; onChangeProject() })
+                    }
+                }
                 if (hasFlash) OverlayChip(
                     when (flash) { FlashSetting.OFF -> "Flash no"; FlashSetting.AUTO -> "Flash auto"; FlashSetting.ON -> "Flash sí"; FlashSetting.TORCH -> "Linterna" },
                     active = flash != FlashSetting.OFF,
@@ -631,6 +651,7 @@ private fun InAppGeoCamera(
                     engine.setNightMode(night)
                 }
                 info?.let { Text("%.0f MP".format(it.megapixels), style = OverlayText, fontSize = 11.sp) }
+                OverlayChip("Sello", active = showStamp) { showStamp = !showStamp }
             }
             error?.let { e ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -707,6 +728,7 @@ private fun NativeCameraLoop(
     onNext: () -> Unit,
     onClose: () -> Unit,
     onChangeProject: () -> Unit,
+    onEditProject: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val store = container.geoPhotos
@@ -803,7 +825,10 @@ private fun NativeCameraLoop(
         }
         item {
             Gap(8)
-            TextButton(onClick = onChangeProject, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Cambiar de proyecto") }
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                TextButton(onClick = onEditProject) { Text("Configurar proyecto") }
+                TextButton(onClick = onChangeProject) { Text("Cambiar de proyecto") }
+            }
         }
     }
 }
