@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -56,8 +57,10 @@ internal fun fitCenterRect(box: IntSize, capture: Pair<Int, Int>?): Rect {
 /**
  * Vista previa del sello encima de la cámara: el sello se dibuja con el MISMO [StampRenderer] que la foto (sobre fondo
  * transparente, a la resolución de la pantalla) y con la imagen de la cámara como fondo para medir el contraste, así
- * se ve igual que saldrá (esquina, tamaño, mapa, logo y el degradado si el fondo es claro). Se actualiza cada ~1,5 s
- * con la posición y la hora del momento. El mapa sale solo de la caché (sin descargar).
+ * se ve igual que saldrá (esquina, tamaño, mapa, logo y el degradado si el fondo es claro). [region] = zona de la foto
+ * FINAL en la vista (el recorte horizontal si lo hay); [rotation] = giro del teléfono (la foto derecha es esa zona
+ * girada [rotation] grados: el sello se dibuja derecho para ella y se muestra girado sobre la pantalla). Se actualiza
+ * cada ~1,5 s con la posición y la hora del momento. El mapa sale solo de la caché (sin descargar).
  */
 @Composable
 internal fun StampPreviewOverlay(
@@ -66,23 +69,26 @@ internal fun StampPreviewOverlay(
     db: ProyectoDb,
     live: GeoLiveState,
     preview: PreviewView,
-    captureSize: Pair<Int, Int>?,
+    region: Rect,
+    rotation: Int = 0,
 ) {
     val density = LocalDensity.current
     var box by remember { mutableStateOf(IntSize.Zero) }
-    var overlay by remember { mutableStateOf<Pair<Bitmap, Rect>?>(null) }
+    var overlay by remember { mutableStateOf<Triple<Bitmap, Rect, Int>?>(null) }
     val liveNow by rememberUpdatedState(live)
     val dbNow by rememberUpdatedState(db)
-    LaunchedEffect(project.stamp, project.logos, project.lugar, box, captureSize) {
+    LaunchedEffect(project.stamp, project.logos, project.lugar, box, region, rotation) {
         if (box.width <= 0 || box.height <= 0) return@LaunchedEffect
         val logos = withContext(Dispatchers.IO) { runCatching { store.loadLogos(project) }.getOrDefault(emptyList()) }
         val tiles = cachedTiles(store)
         try {
             while (isActive) {
-                val r = fitCenterRect(box, captureSize)
+                val r = region
                 if (r.width() > 0 && r.height() > 0) {
-                    val scale = min(1f, 1080f / min(r.width(), r.height()))
-                    val tw = max(1, (r.width() * scale).roundToInt()); val th = max(1, (r.height() * scale).roundToInt())
+                    val side = rotation % 180 == 90
+                    val uw = if (side) r.height() else r.width(); val uh = if (side) r.width() else r.height()
+                    val scale = min(1f, 1080f / min(uw, uh))
+                    val tw = max(1, (uw * scale).roundToInt()); val th = max(1, (uh * scale).roundToInt())
                     val snap = runCatching { preview.bitmap }.getOrNull()
                     val fix = liveNow.fix ?: liveNow.lastKnown
                     val now = System.currentTimeMillis()
@@ -99,7 +105,12 @@ internal fun StampPreviewOverlay(
                             if (snap != null) {
                                 val sx = snap.width.toFloat() / box.width; val sy = snap.height.toFloat() / box.height
                                 val src = Rect((r.left * sx).roundToInt(), (r.top * sy).roundToInt(), (r.right * sx).roundToInt(), (r.bottom * sy).roundToInt())
-                                Canvas(bg).drawBitmap(snap, src, Rect(0, 0, tw, th), Paint(Paint.FILTER_BITMAP_FLAG))
+                                // la zona de la pantalla girada [rotation] grados = la foto derecha
+                                val c = Canvas(bg)
+                                c.translate(tw / 2f, th / 2f)
+                                c.rotate(rotation.toFloat())
+                                val dw = if (side) th else tw; val dh = if (side) tw else th
+                                c.drawBitmap(snap, src, android.graphics.RectF(-dw / 2f, -dh / 2f, dw / 2f, dh / 2f), Paint(Paint.FILTER_BITMAP_FLAG))
                             }
                             try {
                                 StampRenderer.render(bg, meta, project, logos, tiles, overlayOnly = true, cfgOverride = project.stamp).bitmap
@@ -107,7 +118,7 @@ internal fun StampPreviewOverlay(
                         }.getOrNull()
                     }
                     snap?.recycle()
-                    if (out != null) overlay = out to r
+                    if (out != null) overlay = Triple(out, Rect(r), rotation)
                 }
                 delay(1_500)
             }
@@ -116,12 +127,17 @@ internal fun StampPreviewOverlay(
         }
     }
     Box(Modifier.fillMaxSize().onSizeChanged { box = it }) {
-        overlay?.let { (bmp, r) ->
+        overlay?.let { (bmp, r, rot) ->
+            val side = rot % 180 == 90
+            val uw = if (side) r.height() else r.width(); val uh = if (side) r.width() else r.height()
             with(density) {
                 Image(
                     bmp.asImageBitmap(), contentDescription = "Vista previa del sello",
                     contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.offset { IntOffset(r.left, r.top) }.size(r.width().toDp(), r.height().toDp()),
+                    modifier = Modifier
+                        .offset { IntOffset(r.centerX() - uw / 2, r.centerY() - uh / 2) }
+                        .size(uw.toDp(), uh.toDp())
+                        .graphicsLayer { rotationZ = -rot.toFloat() },
                 )
             }
         }

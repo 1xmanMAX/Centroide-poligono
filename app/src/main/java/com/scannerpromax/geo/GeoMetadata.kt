@@ -77,6 +77,12 @@ object GeoMetadata {
         }
         put("HeadingDeg", meta.headingDeg?.let { String.format(Locale.US, "%.0f", it) })
         put("CameraSource", meta.fuente.name)
+        // formato de salida y recorte de la foto final (fracciones de la foto derecha; el original no se recorta)
+        put("OutputFormat", meta.formato?.corto)
+        meta.recorte?.let { r ->
+            put("Crop", String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", r.left, r.top, r.right, r.bottom))
+            put("CropMode", if (meta.recorteManual) "manual" else "auto")
+        }
         put("Batch", meta.loteId)
         if (meta.sinDatos) put("PendingData", "true")
         if (inc != null) {

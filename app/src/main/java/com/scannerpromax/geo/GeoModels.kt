@@ -142,6 +142,13 @@ data class Proyecto(
     val descripcionesFrecuentes: List<String> = emptyList(),
     /** Archivado: no sale al elegir proyecto para tomar fotos (sus fotos se conservan). */
     val archivado: Boolean = false,
+    /**
+     * Formato de salida de las fotos NUEVAS (por defecto horizontal 4:3, como van en los informes): una foto tomada en
+     * vertical se recorta centrada a esa proporción (ajustable); el original se conserva siempre.
+     */
+    val formato: FormatoFoto = FormatoFoto.HORIZONTAL_4_3,
+    /** Última vez que se tomaron fotos o se abrió el proyecto (orden de las carpetas en Inicio). */
+    val usadoMs: Long = 0L,
 ) {
     fun partida(codigo: String?): Partida? = codigo?.let { c -> partidas.firstOrNull { it.codigo == c } }
 
@@ -241,6 +248,16 @@ data class GeoPhotoMeta(
     val stampLogos: List<String>? = null,
     val stampCfg: StampConfig? = null,
     val logoVersion: Int? = null,
+    /**
+     * Formato de salida con el que se tomó (null = foto antigua: sin recorte) y recorte aplicado a la foto final, en
+     * fracciones de la foto DERECHA (null = foto entera). El sello se dibuja DESPUÉS, sobre la foto recortada; el
+     * original queda intacto. [recorteManual] = lo ajustó el usuario («Ajustar encuadre»; si no, centrado automático).
+     */
+    val formato: FormatoFoto? = null,
+    val recorte: Recorte? = null,
+    val recorteManual: Boolean = false,
+    /** Foto final SIN sello (recortada, con metadatos) cuando hay [recorte]; sin recorte es el original. */
+    val cleanFile: String = "recorte.jpg",
 ) {
     /** Diferencia reloj del dispositivo − hora GNSS (ms); null sin hora GNSS. */
     val clockDiffMs: Long? get() = gnssTimeMs?.let { captureTimeMs - it }

@@ -899,8 +899,14 @@ internal class CameraEngine(
         }
     }
 
+    /**
+     * Rotación de la foto (Surface.ROTATION_*) cuando la pantalla está fija en vertical y el teléfono se gira (Foto
+     * GPS: OrientationEventListener). null = la de la pantalla, como siempre.
+     */
+    @Volatile var captureRotation: Int? = null
+
     private suspend fun takePicture(ic: ImageCapture, file: File, previewView: PreviewView?): File = suspendCancellableCoroutine { cont ->
-        previewView?.display?.rotation?.let { ic.targetRotation = it }
+        (captureRotation ?: previewView?.display?.rotation)?.let { ic.targetRotation = it }
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
         ic.takePicture(options, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {

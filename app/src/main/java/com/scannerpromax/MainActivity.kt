@@ -88,6 +88,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Botones de volumen como disparador (cámara de Foto GPS): se consumen solo mientras hay un manejador. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (com.scannerpromax.ui.geo.HardwareShutter.handle(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

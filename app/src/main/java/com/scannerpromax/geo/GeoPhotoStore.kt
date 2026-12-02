@@ -107,6 +107,12 @@ class GeoPhotoStore(private val context: Context) {
     fun stampedFile(m: GeoPhotoMeta) = File(photoDir(m.proyectoId, m.id), m.stampedFile)
     fun originalFile(m: GeoPhotoMeta) = File(photoDir(m.proyectoId, m.id), m.originalFile)
 
+    /**
+     * Foto final SIN sello: la recortada (formato horizontal) si la foto tiene recorte; si no, el original. Es la que
+     * va al ZIP «Sin etiqueta» y a para_ia/. Mientras se prepara (segundo plano) puede no existir aún.
+     */
+    fun cleanFile(m: GeoPhotoMeta): File = if (m.recorte != null) File(photoDir(m.proyectoId, m.id), m.cleanFile) else originalFile(m)
+
     private fun loadAll(): Map<String, ProyectoDb> = projectsDir.listFiles()?.filter { it.isDirectory }
         ?.mapNotNull { d -> File(d, "db.json").takeIf { it.isFile }?.let { runCatching { json.decodeFromString(ProyectoDb.serializer(), it.readText()) }.getOrNull() } }
         ?.associateBy { it.proyecto.id }.orEmpty()
@@ -131,7 +137,8 @@ class GeoPhotoStore(private val context: Context) {
 
     suspend fun createProject(nombre: String): Proyecto = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val p = Proyecto(id = "P" + UUID.randomUUID().toString().take(8), nombre = nombre.trim().ifEmpty { "Obra" }, creadoMs = System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val p = Proyecto(id = "P" + UUID.randomUUID().toString().take(8), nombre = nombre.trim().ifEmpty { "Obra" }, creadoMs = now, usadoMs = now)
             persist(ProyectoDb(p))
             p
         }
@@ -160,6 +167,28 @@ class GeoPhotoStore(private val context: Context) {
         stampCfg = stampCfg ?: p.stamp,
         logoVersion = logoVersion ?: p.logoVersion,
     )
+
+    /**
+     * Proyecto creado al momento (sin preguntar nada) para «Tomar foto» cuando aún no hay ninguno: «Obra 1», «Obra 2»…
+     * con el periodo del mes actual. El nombre se cambia luego tocándolo en la cámara o en la carpeta.
+     */
+    suspend fun createQuickProject(nowMs: Long = System.currentTimeMillis()): Proyecto {
+        val names = _dbs.value.values.map { it.proyecto.nombre }.toSet()
+        val nombre = generateSequence(1) { it + 1 }.map { "Obra $it" }.first { it !in names }
+        val p = createProject(nombre)
+        addMonth(p.id, YearMonth.from(java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault())))
+        updateSettings { it.copy(proyectoActivo = p.id) }
+        return db(p.id)!!.proyecto
+    }
+
+    /** Marca el proyecto como el último usado (orden de las carpetas de Inicio y destino de «Tomar foto»). */
+    suspend fun markUsed(pid: String, nowMs: Long = System.currentTimeMillis()) {
+        if (settings.value.proyectoActivo != pid) updateSettings { it.copy(proyectoActivo = pid) }
+        if (db(pid) != null) runCatching { edit(pid) { it.copy(proyecto = it.proyecto.copy(usadoMs = nowMs)) } }
+    }
+
+    /** Formato de salida de las fotos nuevas del proyecto (no cambia las ya tomadas). */
+    suspend fun setFormato(pid: String, f: FormatoFoto) = edit(pid) { it.copy(proyecto = it.proyecto.copy(formato = f)) }
 
     /** Archiva (o recupera) el proyecto: archivado no sale al elegir proyecto para tomar fotos. */
     suspend fun setArchived(pid: String, archived: Boolean) = updateProject(pid) { it.copy(archivado = archived) }
@@ -411,8 +440,12 @@ class GeoPhotoStore(private val context: Context) {
             val d = photoDir(pid, fid).apply { mkdirs() }
             val original = File(d, m.originalFile)
             if (!shot.renameTo(original)) { shot.copyTo(original, true); shot.delete() }
-            meta = m
-            db.copy(proyecto = db.proyecto.copy(ultimoNumeroFoto = n), fotos = db.fotos + m)
+            // formato del proyecto: una foto en vertical se recorta centrada a horizontal (solo los bytes de cabecera)
+            val formato = db.proyecto.formato
+            val (w, h) = runCatching { BitmapIO.decodeBounds(original.absolutePath) }.getOrDefault(0 to 0)
+            val withCrop = m.copy(formato = formato, recorte = CropMath.autoCrop(w, h, formato))
+            meta = withCrop
+            db.copy(proyecto = db.proyecto.copy(ultimoNumeroFoto = n, usadoMs = maxOf(db.proyecto.usadoMs, ctx.captureTimeMs)), fotos = db.fotos + withCrop)
         }
         return meta!!
     }
@@ -430,12 +463,13 @@ class GeoPhotoStore(private val context: Context) {
     /** Lanza [finishPhoto] en segundo plano (sigue aunque se cierre la pantalla); ver [processing]. */
     fun processInBackground(pid: String, fid: String, onDone: suspend (GeoPhotoMeta?) -> Unit = {}): Job {
         val job = background.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
                 val m = runCatching { finishPhoto(pid, fid) }.getOrNull()
                 runCatching { onDone(m) }
             } finally {
-                _processing.update { it - fid }
-                jobs.remove(fid)
+                // (si mientras tanto se pidió otro trabajo de la misma foto, p. ej. «Ajustar encuadre», sigue marcada)
+                if (jobs[fid] === self || jobs[fid] == null) { _processing.update { it - fid }; jobs.remove(fid) }
             }
         }
         _processing.update { it + fid }
@@ -540,6 +574,8 @@ class GeoPhotoStore(private val context: Context) {
         if (orig.isFile) GeoMetadata.write(orig, m, inc, db.proyecto, normalizeOrientation = false)
         val st = stampedFile(m)
         if (st.isFile) GeoMetadata.write(st, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
+        val clean = cleanFile(m)
+        if (m.recorte != null && clean.isFile) GeoMetadata.write(clean, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
     } }
 
     /**
@@ -556,7 +592,16 @@ class GeoPhotoStore(private val context: Context) {
         val p = db.proyecto
         if (applyCurrent) m = m.copy(stampLogos = p.logos, stampCfg = p.stamp, logoVersion = p.logoVersion)
         val cfg = m.stampCfg ?: p.stamp
-        val photo = BitmapIO.decode(orig.absolutePath, 24_000_000)
+        // foto final = original derecho, recortado si el formato lo pide; el sello va DESPUÉS, sobre ella
+        val photo = cropped(BitmapIO.decode(orig.absolutePath, 24_000_000), m.recorte)
+        val crop = m.recorte
+        val cleanDst = File(photoDir(pid, fid), m.cleanFile)
+        if (crop != null) {
+            val tmpC = File(cleanDst.parentFile, ".${cleanDst.name}.tmp")
+            tmpC.outputStream().buffered(64 * 1024).use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            GeoMetadata.write(tmpC, m, inc, p, cameraSource = orig)
+            if (!tmpC.renameTo(cleanDst)) { tmpC.copyTo(cleanDst, true); tmpC.delete() }
+        } else if (cleanDst.isFile) cleanDst.delete()
         val logos = loadLogos(pid, m.stampLogos ?: p.logos)
         val (out, mapState) = try {
             StampRenderer.render(photo, m, p, logos, tiles, cfgOverride = cfg)
@@ -581,6 +626,47 @@ class GeoPhotoStore(private val context: Context) {
         }
         photo(pid, fid)
     } }
+
+    /** [src] recortado a [r] (recicla [src] si se recorta). */
+    private fun cropped(src: Bitmap, r: Recorte?): Bitmap {
+        if (r == null || r.isFull) return src
+        val (l, t, rr, b) = r.toPixels(src.width, src.height).let { listOf(it[0], it[1], it[2], it[3]) }
+        val out = Bitmap.createBitmap(src, l, t, rr - l, b - t)
+        if (out !== src) src.recycle()
+        return out
+    }
+
+    /**
+     * Cambia el encuadre de una foto («Ajustar encuadre»): [recorte] en fracciones de la foto derecha (null = foto
+     * entera) y su [formato]. Vuelve a dibujar la foto final y el sello desde el original (que no se toca).
+     */
+    suspend fun setCrop(pid: String, fid: String, recorte: Recorte?, formato: FormatoFoto?, await: Boolean = true): GeoPhotoMeta? {
+        if (await) awaitProcessing(listOf(fid))
+        edit(pid) { db ->
+            db.copy(fotos = db.fotos.map {
+                if (it.id == fid) it.copy(recorte = recorte?.takeUnless { r -> r.isFull }, formato = formato, recorteManual = true) else it
+            })
+        }
+        return restamp(pid, fid, touchOriginal = false)
+    }
+
+    /** Lo mismo que [setCrop] en segundo plano (la pantalla no espera; [processing] marca la foto). */
+    fun setCropInBackground(pid: String, fid: String, recorte: Recorte?, formato: FormatoFoto?): Job {
+        val prev = jobs[fid]
+        val job = background.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
+            try {
+                prev?.join()
+                runCatching { setCrop(pid, fid, recorte, formato, await = false) }
+            } finally {
+                if (jobs[fid] === self) { jobs.remove(fid); _processing.update { it - fid } }
+            }
+        }
+        _processing.update { it + fid }
+        jobs[fid] = job
+        job.start()
+        return job
+    }
 
     /** Progreso de «Volver a estampar» (null = nada en curso ni por mostrar). */
     data class RestampProgress(val pid: String, val done: Int, val total: Int, val failed: Int = 0) {
@@ -656,7 +742,7 @@ class GeoPhotoStore(private val context: Context) {
         try {
             out.outputStream().use { o ->
                 GeoExport.writeZip(
-                    db, range, variant, o, ::stampedFile, ::originalFile,
+                    db, range, variant, o, ::stampedFile, ::cleanFile,
                     reduceForAi = if (paraIa) { a, b -> reduceForAi(a, b) } else null, tmpDir = tmp,
                 )
             }

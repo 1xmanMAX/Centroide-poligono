@@ -118,6 +118,8 @@ object GeoManifest {
                             put("id", JsonPrimitive(r.inc.codigo)); put("tipo", JsonPrimitive(r.inc.tipo.label)); put("fase", s(m.fase?.label))
                         })
                         put("camara", JsonPrimitive(if (m.fuente == FuenteFoto.NATIVA) "camara_del_telefono" else "camara_integrada"))
+                        put("formato", s(m.formato?.corto?.lowercase()))
+                        put("recorte", recorteJson(m))
                         put("mapa_en_sello", JsonPrimitive(m.mapState.name.lowercase()))
                         put("lote", s(m.loteId))
                         put("sin_datos", JsonPrimitive(m.sinDatos))
@@ -126,6 +128,21 @@ object GeoManifest {
             })
         }
         return pretty.encodeToString(JsonObject.serializer(), obj)
+    }
+
+    /**
+     * Recorte de la foto final (null = foto entera): fracciones de la foto original DERECHA (x, y = esquina superior
+     * izquierda; ancho, alto), proporción y si fue automático (centrado) o ajustado a mano. El original no se recorta.
+     */
+    private fun recorteJson(m: GeoPhotoMeta): JsonElement {
+        val r = m.recorte ?: return JsonNull
+        fun f(v: Float) = JsonPrimitive(Math.round(v * 10_000) / 10_000.0)
+        return buildJsonObject {
+            put("x", f(r.left)); put("y", f(r.top)); put("ancho", f(r.width)); put("alto", f(r.height))
+            put("proporcion", s(m.formato?.corto))
+            put("modo", JsonPrimitive(if (m.recorteManual) "manual" else "automatico_centrado"))
+            put("unidades", JsonPrimitive("fraccion_de_la_foto_original"))
+        }
     }
 
     fun readmeForAi(p: Proyecto, r: ExportRange, v: ExportVariant, nFotos: Int, nInc: Int, paraIa: Boolean, nowMs: Long): String {
@@ -144,10 +161,10 @@ Este ZIP NO es el panel fotográfico: contiene las fotos y TODOS sus datos para 
 | Ruta | Contenido |
 |---|---|
 | `manifiesto.json` | Datos completos y legibles por máquina (esquema `$SCHEMA` v$SCHEMA_VERSION). **Fuente principal.** |
-| ${if (v == ExportVariant.BOTH) "`Con etiqueta/…` y `Sin etiqueta/…`" else "`Fotos/…`, `Incidencias/…`"} | Fotos ${v.label.lowercase()}. Con etiqueta = texto sobre la foto con UTM, fecha/hora y lugar, mapa pequeño y logo; sin etiqueta = original intacto de la cámara. |
+| ${if (v == ExportVariant.BOTH) "`Con etiqueta/…` y `Sin etiqueta/…`" else "`Fotos/…`, `Incidencias/…`"} | Fotos ${v.label.lowercase()}. Con etiqueta = texto sobre la foto con UTM, fecha/hora y lugar, mapa pequeño y logo; sin etiqueta = foto final sin texto (la de la cámara, recortada a horizontal si se tomó en vertical; ver `recorte`). |
 | `Fotos/<partida>/` | Fotos de cada partida (`Sin partida/` si no se indicó). |
 | `Incidencias/<ID tipo (inicio a fin)>/` | Fotos de cada incidencia o retraso (fases INICIO, SEGUIMIENTO, FIN). |
-${if (paraIa) "| `para_ia/F0001.jpg…` | Copias reducidas (1600 px, JPEG 85) del original, con los mismos metadatos, para subirlas a una IA. |\n" else ""}| `indice.xlsx`, `indice_fotos.csv` | Índice para personas (CSV en UTF-8 con BOM, separador «;»). |
+${if (paraIa) "| `para_ia/F0001.jpg…` | Copias reducidas (1600 px, JPEG 85) de la foto final sin etiqueta (ya recortada), con los mismos metadatos, para subirlas a una IA. |\n" else ""}| `indice.xlsx`, `indice_fotos.csv` | Índice para personas (CSV en UTF-8 con BOM, separador «;»). |
 | `incidencias.csv` | Resumen de incidencias: ID, tipo, inicio, fin, días, partidas, descripción, fotos. |
 | `puntos.kmz` | Puntos de las fotos para Google Earth / QGIS. |
 
@@ -158,7 +175,7 @@ Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
 - `proyecto`: obra, entidad, contratista, supervision, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
 - `partidas[]`: codigo, nombre.
 - `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
-- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
+- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, formato (4:3, 16:9 u original), recorte (null = foto entera; si no, x, y, ancho y alto en fracciones de la foto original, proporción y modo automatico_centrado o manual: las fotos verticales se recortan a horizontal y el sello se dibuja sobre la foto ya recortada), lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
 
 Los mismos datos van DENTRO de cada JPEG: XMP (`dc:description` = descripción detallada; espacio `geofoto:` con UtmZone, UtmEasting, UtmNorthing, Partida, PartidaName, Ref, Sequence, Incident, IncidentPhase, IncidentStart, IncidentEnd…) y EXIF (GPS, DateTimeOriginal + OffsetTimeOriginal, ImageDescription, UserComment con el resumen en ASCII).
 
