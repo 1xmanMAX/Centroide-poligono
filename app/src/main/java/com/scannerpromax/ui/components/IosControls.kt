@@ -205,6 +205,8 @@ fun PrimaryCapsuleButton(
     tonal: Boolean = false,
     height: Dp = 52.dp,
     shape: Shape = PillShape,
+    /** Márgenes e icono más pequeños (dos cápsulas en la misma barra). */
+    compact: Boolean = false,
 ) {
     val ui = MaterialTheme.ui
     val interaction = remember { MutableInteractionSource() }
@@ -222,7 +224,10 @@ fun PrimaryCapsuleButton(
             .background(bg)
             .clickable(enabled = active, role = Role.Button, interactionSource = interaction, indication = ripple(), onClick = onClick)
             .alpha(if (enabled) 1f else 0.45f)
-            .padding(start = if (icon != null || loading) 20.dp else 24.dp, end = if (icon != null || loading) 26.dp else 24.dp),
+            .padding(
+                start = if (compact) 12.dp else if (icon != null || loading) 20.dp else 24.dp,
+                end = if (compact) 14.dp else if (icon != null || loading) 26.dp else 24.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -230,8 +235,8 @@ fun PrimaryCapsuleButton(
             CircularProgressIndicator(Modifier.size(20.dp), color = fg, strokeWidth = 2.dp)
             Spacer(Modifier.width(10.dp))
         } else if (icon != null) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(10.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(if (compact) 20.dp else 22.dp))
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
         }
         Text(text, color = fg, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

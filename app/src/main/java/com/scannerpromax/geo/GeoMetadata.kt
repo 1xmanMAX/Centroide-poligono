@@ -74,6 +74,8 @@ object GeoMetadata {
         }
         put("HeadingDeg", meta.headingDeg?.let { String.format(Locale.US, "%.0f", it) })
         put("CameraSource", meta.fuente.name)
+        put("Batch", meta.loteId)
+        if (meta.sinDatos) put("PendingData", "true")
         if (inc != null) {
             put("IncidentId", inc.codigo); put("IncidentType", inc.tipo.label)
             put("IncidentStart", isoDay(inc.inicioMs, tz)); put("IncidentEnd", inc.finMs?.let { isoDay(it, tz) } ?: "en curso")

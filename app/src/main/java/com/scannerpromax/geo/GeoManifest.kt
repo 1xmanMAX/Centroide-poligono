@@ -119,6 +119,8 @@ object GeoManifest {
                         })
                         put("camara", JsonPrimitive(if (m.fuente == FuenteFoto.NATIVA) "camara_del_telefono" else "camara_integrada"))
                         put("mapa_en_sello", JsonPrimitive(m.mapState.name.lowercase()))
+                        put("lote", s(m.loteId))
+                        put("sin_datos", JsonPrimitive(m.sinDatos))
                     })
                 }
             })
@@ -156,7 +158,7 @@ Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
 - `proyecto`: obra, entidad, contratista, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
 - `partidas[]`: codigo, nombre.
 - `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
-- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello.
+- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
 
 Los mismos datos van DENTRO de cada JPEG: XMP (`dc:description` = descripción detallada; espacio `geofoto:` con UtmZone, UtmEasting, UtmNorthing, Partida, PartidaName, Ref, Sequence, Incident, IncidentPhase, IncidentStart, IncidentEnd…) y EXIF (GPS, DateTimeOriginal + OffsetTimeOriginal, ImageDescription, UserComment con el resumen en ASCII).
 

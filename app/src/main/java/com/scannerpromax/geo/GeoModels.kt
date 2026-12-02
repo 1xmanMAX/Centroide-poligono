@@ -100,6 +100,8 @@ data class Proyecto(
     /** Último N° de foto / de incidencia asignado (correlativos por proyecto). */
     val ultimoNumeroFoto: Int = 0,
     val ultimoNumeroIncidencia: Int = 0,
+    /** Última partida elegida en el formulario del lote (se preselecciona en el siguiente). */
+    val ultimaPartida: String? = null,
 ) {
     fun partida(codigo: String?): Partida? = codigo?.let { c -> partidas.firstOrNull { it.codigo == c } }
 }
@@ -179,11 +181,29 @@ data class GeoPhotoMeta(
     /** Textos del proyecto en el momento de la foto (para el EXIF/XMP). */
     val institution: String = "",
     val project: String = "",
+    /** Lote de fotos (las tomadas seguidas hasta «Siguiente»: comparten descripción, partida e incidencia). */
+    val loteId: String? = null,
+    /** Aún sin datos (el formulario del lote no se rellenó): se avisa en la galería para completarlo. */
+    val sinDatos: Boolean = false,
 ) {
     /** Diferencia reloj del dispositivo − hora GNSS (ms); null sin hora GNSS. */
     val clockDiffMs: Long? get() = gnssTimeMs?.let { captureTimeMs - it }
     val codigo: String get() = "F%04d".format(numero)
 }
+
+/**
+ * Lote de fotos en curso o pendiente de datos. [problema] = el usuario marcó «Hay un problema» en la cámara;
+ * [incidenciaId] = continuar esa incidencia abierta (null = incidencia NUEVA); [fase] = fase propuesta (p. ej. al
+ * venir de «Cerrar con foto FIN»). Se borra al guardar el formulario del lote.
+ */
+@Serializable
+data class Lote(
+    val id: String,
+    val creadoMs: Long,
+    val problema: Boolean = false,
+    val incidenciaId: String? = null,
+    val fase: FaseIncidencia? = null,
+)
 
 /** Base de datos de un proyecto (un JSON por proyecto). */
 @Serializable
@@ -191,15 +211,45 @@ data class ProyectoDb(
     val proyecto: Proyecto,
     val fotos: List<GeoPhotoMeta> = emptyList(),
     val incidencias: List<Incidencia> = emptyList(),
+    val lotes: List<Lote> = emptyList(),
+) {
+    /** Fotos pendientes de datos, agrupadas por lote (las de lote desconocido juntas), el más antiguo primero. */
+    fun lotesSinDatos(): List<Pair<String, List<GeoPhotoMeta>>> = fotos.filter { it.sinDatos }
+        .groupBy { it.loteId ?: "" }.entries.sortedBy { e -> e.value.minOf { it.captureTimeMs } }
+        .map { it.key to it.value.sortedBy { f -> f.numero } }
+}
+
+/** Problema marcado en un lote: incidencia nueva ([incidenciaId] null) o continuación de una abierta. */
+data class ProblemaLote(
+    val tipo: TipoIncidencia = TipoIncidencia.OTRO,
+    val incidenciaId: String? = null,
+    val fase: FaseIncidencia = if (incidenciaId == null) FaseIncidencia.INICIO else FaseIncidencia.SEGUIMIENTO,
+    val partidas: List<String> = emptyList(),
+    val descripcion: String = "",
+)
+
+/** Datos del formulario de un lote: se aplican iguales a todas sus fotos (solo metadatos; el sello no cambia). */
+data class DatosLote(
+    val partida: String? = null,
+    val ref: String = "",
+    val descripcion: String = "",
+    val progresiva: String = "",
+    val etiquetas: List<String> = emptyList(),
+    /** null = «Todo normal». */
+    val problema: ProblemaLote? = null,
 )
 
 /** Ajustes generales de «Foto GPS» (SharedPreferences "geofoto", JSON). */
 @Serializable
 data class GeoSettings(
     val proyectoActivo: String? = null,
-    /** Usar la cámara del teléfono (HDR, noche, IA del fabricante); la integrada solo si no hay ninguna. */
-    val camaraNativa: Boolean = true,
-    /** Tras cada foto, volver a abrir la cámara para la siguiente. */
+    /**
+     * «Usar la cámara del teléfono» (ACTION_IMAGE_CAPTURE, una foto por apertura, con pantalla intermedia). Por defecto
+     * NO: la cámara de la app (CameraX con las extensiones del fabricante) muestra los botones Normal/Problema y
+     * Siguiente encima de la imagen. (El antiguo `camaraNativa` se ignora: el flujo cambió.)
+     */
+    val camaraTelefono: Boolean = false,
+    /** Con la cámara del teléfono: tras cada foto, volver a abrirla (atrás en la cámara = pantalla intermedia). */
     val rafaga: Boolean = true,
     val copiarAGaleria: Boolean = false,
     val fixTimeoutSec: Int = 30,

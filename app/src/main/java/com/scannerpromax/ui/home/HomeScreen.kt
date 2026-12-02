@@ -105,6 +105,8 @@ fun HomeScreen(
     onAlbums: () -> Unit = {},
     /** «Foto GPS» (fotos georreferenciadas de obra; solo canal libre). null = sin entrada. */
     onGeoPhoto: (() -> Unit)? = null,
+    /** «Tomar foto» junto a Escanear (Foto GPS: elegir proyecto y disparar). null = sin botón (Google Play). */
+    onTakePhoto: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -229,6 +231,7 @@ fun HomeScreen(
             snackbar = snackbar,
             onAlbums = onAlbums,
             onGeoPhoto = onGeoPhoto,
+            onTakePhoto = onTakePhoto,
         )
         ProgressHud(
             visible = busyMessage != null,
@@ -291,6 +294,7 @@ internal fun HomeContent(
     onFolderChange: (String?) -> Unit = {},
     onAlbums: () -> Unit = {},
     onGeoPhoto: (() -> Unit)? = null,
+    onTakePhoto: (() -> Unit)? = null,
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
@@ -430,18 +434,7 @@ internal fun HomeContent(
             )
         }
 
-        FloatingBar(Modifier.align(Alignment.BottomCenter)) {
-            IconCircleButton(
-                icon = AppIcons.Gallery,
-                contentDescription = "Importar de la galería",
-                onClick = onPickImages,
-                size = 52.dp,
-                iconSize = 24.dp,
-                containerColor = if (ui.isDark) ui.fill else ui.groupedBackground,
-                elevation = 0.dp,
-            )
-            PrimaryCapsuleButton(text = "Escanear", icon = AppIcons.Scan, onClick = onScan)
-        }
+        HomeActionBar(onPickImages = onPickImages, onScan = onScan, onTakePhoto = onTakePhoto, modifier = Modifier.align(Alignment.BottomCenter))
 
         SnackbarHost(
             snackbar,
@@ -454,6 +447,38 @@ internal fun HomeContent(
         MenuScrim(visible = menuOpen)
     }
 }
+
+/**
+ * Cápsula flotante de Inicio: Galería | Escanear y, en el canal libre, «Tomar foto» (Foto GPS) al lado, mismo estilo y
+ * altura. Con los dos botones se usan márgenes compactos y pueden encogerse (texto con «…») en pantallas estrechas.
+ */
+@Composable
+internal fun HomeActionBar(onPickImages: () -> Unit, onScan: () -> Unit, onTakePhoto: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    val two = onTakePhoto != null
+    FloatingBar(modifier) {
+        IconCircleButton(
+            icon = AppIcons.Gallery,
+            contentDescription = "Importar de la galería",
+            onClick = onPickImages,
+            size = if (two) 48.dp else 52.dp,
+            iconSize = 24.dp,
+            containerColor = if (ui.isDark) ui.fill else ui.groupedBackground,
+            elevation = 0.dp,
+        )
+        PrimaryCapsuleButton(
+            text = "Escanear", icon = AppIcons.Scan, onClick = onScan, compact = two,
+            modifier = if (two) Modifier.weight(1f, fill = false) else Modifier,
+        )
+        if (onTakePhoto != null) PrimaryCapsuleButton(
+            text = "Tomar foto", icon = AppIcons.Camera, onClick = onTakePhoto, compact = true,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+/** Entrada «Tomar foto» de Inicio: solo en el canal libre (Foto GPS necesita la ubicación). */
+internal fun homeTakePhotoAction(libre: Boolean, go: () -> Unit): (() -> Unit)? = if (libre) go else null
 
 /**
  * Opciones del menú ••• de Inicio (maqueta "Menu"), en grupos separados por la banda gris.

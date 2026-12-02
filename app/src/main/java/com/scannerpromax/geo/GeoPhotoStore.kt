@@ -7,7 +7,15 @@ import android.location.Geocoder
 import android.net.Uri
 import com.scannerpromax.BuildConfig
 import com.scannerpromax.imaging.BitmapIO
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +28,7 @@ import java.time.YearMonth
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Datos que acompañan a una toma (los elige el usuario antes de abrir la cámara). */
 data class CaptureContext(
@@ -34,6 +43,10 @@ data class CaptureContext(
     val incidenciaId: String? = null,
     val fase: FaseIncidencia? = null,
     val fuente: FuenteFoto = FuenteFoto.NATIVA,
+    /** Lote al que pertenece (flujo «tomar ahora, datos después»). */
+    val loteId: String? = null,
+    /** Se guarda «Sin datos» hasta que se rellena el formulario del lote. */
+    val sinDatos: Boolean = false,
 )
 
 /**
@@ -49,6 +62,19 @@ class GeoPhotoStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("geofoto", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val mutex = Mutex()
+
+    /**
+     * Trabajo pesado sobre los archivos (sello, EXIF/XMP): de una foto en una (memoria: una foto de 12–17 MP
+     * decodificada ocupa 50–70 MB) y nunca a la vez que otra escritura de metadatos de la misma foto.
+     */
+    private val fileMutex = Mutex()
+
+    /** Procesado en segundo plano (sello + metadatos) de las fotos recién tomadas: no bloquea el disparador. */
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jobs = ConcurrentHashMap<String, Job>()
+    private val _processing = MutableStateFlow<Set<String>>(emptySet())
+    /** Ids de las fotos cuyo sello aún se está preparando. */
+    val processing: StateFlow<Set<String>> = _processing.asStateFlow()
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<GeoSettings> = _settings.asStateFlow()
@@ -190,12 +216,21 @@ class GeoPhotoStore(private val context: Context) {
 
     /**
      * Guarda la foto [shot] (JPEG de la cámara; se mueve dentro del proyecto, sin recodificar = original intacto) y
-     * crea la copia con el sello. Metadatos EXIF + XMP en las dos.
+     * crea la copia con el sello. Metadatos EXIF + XMP en las dos. (Todo seguido: ver [registerPhoto] +
+     * [processInBackground] para no hacer esperar al usuario.)
      */
     suspend fun addPhoto(pid: String, shot: File, ctx: CaptureContext): GeoPhotoMeta {
+        val m = registerPhoto(pid, shot, ctx)
+        return finishPhoto(pid, m.id) ?: photo(pid, m.id) ?: m
+    }
+
+    /**
+     * Paso RÁPIDO al disparar: número correlativo, original movido al proyecto y registro en la base de datos (ya
+     * aparece en la galería y en el lote). Sin dirección, sin sello ni metadatos: eso lo hace [finishPhoto].
+     */
+    suspend fun registerPhoto(pid: String, shot: File, ctx: CaptureContext): GeoPhotoMeta {
         val fid = "F" + UUID.randomUUID().toString().take(8)
         var meta: GeoPhotoMeta? = null
-        val address = ctx.fix?.let { f -> withContext(Dispatchers.IO) { reverseGeocode(f) } }
         edit(pid) { db ->
             val n = db.proyecto.ultimoNumeroFoto + 1
             val tz = TimeZone.getDefault()
@@ -208,8 +243,9 @@ class GeoPhotoStore(private val context: Context) {
                 fix = ctx.fix, headingDeg = ctx.headingDeg,
                 partida = ctx.partida?.takeIf { it.isNotBlank() }, ref = ctx.ref.trim(), descripcion = ctx.descripcion.trim(),
                 progresiva = ctx.progresiva.trim(), incidenciaId = ctx.incidenciaId, fase = ctx.fase?.takeIf { ctx.incidenciaId != null },
-                address = address, fuente = ctx.fuente,
+                fuente = ctx.fuente,
                 institution = db.proyecto.entidad.ifBlank { db.proyecto.contratista }, project = db.proyecto.nombre,
+                loteId = ctx.loteId, sinDatos = ctx.sinDatos,
             )
             val d = photoDir(pid, fid).apply { mkdirs() }
             val original = File(d, m.originalFile)
@@ -217,7 +253,113 @@ class GeoPhotoStore(private val context: Context) {
             meta = m
             db.copy(proyecto = db.proyecto.copy(ultimoNumeroFoto = n), fotos = db.fotos + m)
         }
-        return restamp(pid, fid) ?: meta!!
+        return meta!!
+    }
+
+    /** Paso LENTO: dirección (Geocoder), sello y metadatos de la foto ya registrada. */
+    suspend fun finishPhoto(pid: String, fid: String): GeoPhotoMeta? {
+        val m = photo(pid, fid) ?: return null
+        if (m.address == null) {
+            val address = m.fix?.let { f -> withContext(Dispatchers.IO) { reverseGeocode(f) } }
+            if (address != null) edit(pid) { db -> db.copy(fotos = db.fotos.map { if (it.id == fid) it.copy(address = address) else it }) }
+        }
+        return restamp(pid, fid)
+    }
+
+    /** Lanza [finishPhoto] en segundo plano (sigue aunque se cierre la pantalla); ver [processing]. */
+    fun processInBackground(pid: String, fid: String, onDone: suspend (GeoPhotoMeta?) -> Unit = {}): Job {
+        val job = background.launch(start = CoroutineStart.LAZY) {
+            try {
+                val m = runCatching { finishPhoto(pid, fid) }.getOrNull()
+                runCatching { onDone(m) }
+            } finally {
+                _processing.update { it - fid }
+                jobs.remove(fid)
+            }
+        }
+        _processing.update { it + fid }
+        jobs[fid] = job
+        job.start()
+        return job
+    }
+
+    /**
+     * Tarea en el ámbito del almacén (no se cancela al salir de la pantalla): registrar una foto recién tomada no
+     * debe quedarse a medias si el usuario cierra la cámara justo después de disparar.
+     */
+    fun launchBackground(block: suspend CoroutineScope.() -> Unit): Job = background.launch(block = block)
+
+    /** Espera a que terminen los procesados en segundo plano de [fids] (los que no están en curso, al momento). */
+    suspend fun awaitProcessing(fids: Collection<String>) {
+        fids.mapNotNull { jobs[it] }.joinAll()
+    }
+
+    // ------------------------------------------------------------------ lotes («tomar ahora, datos después»)
+
+    fun newLoteId(): String = "L" + UUID.randomUUID().toString().take(8)
+
+    /** Crea o actualiza el estado del lote (Normal/Problema e incidencia elegidos en la cámara). */
+    suspend fun upsertLote(pid: String, lote: Lote) {
+        edit(pid) { db -> db.copy(lotes = db.lotes.filterNot { it.id == lote.id } + lote) }
+    }
+
+    suspend fun removeLote(pid: String, loteId: String) {
+        if (db(pid)?.lotes?.any { it.id == loteId } != true) return
+        edit(pid) { db -> db.copy(lotes = db.lotes.filterNot { it.id == loteId }) }
+    }
+
+    /**
+     * Aplica los MISMOS datos a todas las fotos [fids] (un lote): partida, descripciones, progresiva, etiquetas e
+     * incidencia. Con problema: incidencia NUEVA (empieza con la primera foto del lote) o continuación de una
+     * abierta; fase FIN la cierra con la hora de la última foto. Solo metadatos (EXIF/XMP + BD): el sello no cambia.
+     * Las fotos dejan de estar «Sin datos» y el lote se borra. Devuelve la incidencia usada (o null si todo normal).
+     */
+    suspend fun applyBatch(pid: String, fids: List<String>, data: DatosLote, nowMs: Long = System.currentTimeMillis()): Incidencia? {
+        awaitProcessing(fids)
+        val cur = db(pid) ?: throw IllegalStateException("Proyecto inexistente")
+        val fotos = cur.fotos.filter { it.id in fids }
+        val t0 = fotos.minOfOrNull { it.captureTimeMs } ?: nowMs
+        val t1 = fotos.maxOfOrNull { it.captureTimeMs } ?: nowMs
+        val pr = data.problema
+        var inc: Incidencia? = null
+        if (pr != null) {
+            val existing = pr.incidenciaId?.let { id -> cur.incidencias.firstOrNull { it.id == id } }
+            if (existing == null) {
+                val created = createIncident(pid, pr.tipo, pr.partidas, pr.descripcion, t0)
+                if (pr.fase == FaseIncidencia.FIN) updateIncident(pid, created.id) { it.copy(finMs = t1) }
+                inc = db(pid)?.incidencias?.firstOrNull { it.id == created.id } ?: created
+            } else {
+                val desc = pr.descripcion.trim()
+                updateIncident(pid, existing.id) { i ->
+                    i.copy(
+                        partidas = (i.partidas + pr.partidas).distinct(),
+                        descripcion = when {
+                            desc.isEmpty() || i.descripcion.contains(desc) -> i.descripcion
+                            i.descripcion.isBlank() -> desc
+                            else -> i.descripcion + "\n" + desc
+                        },
+                        finMs = if (pr.fase == FaseIncidencia.FIN) maxOf(t1, i.inicioMs) else i.finMs,
+                    )
+                }
+                inc = db(pid)?.incidencias?.firstOrNull { it.id == existing.id }
+            }
+        }
+        val lotes = fotos.mapNotNull { it.loteId }.toSet()
+        edit(pid) { db ->
+            db.copy(
+                proyecto = db.proyecto.copy(ultimaPartida = data.partida?.takeIf { it.isNotBlank() } ?: db.proyecto.ultimaPartida),
+                fotos = db.fotos.map { f ->
+                    if (f.id !in fids) f else f.copy(
+                        partida = data.partida?.takeIf { it.isNotBlank() }, ref = data.ref.trim(), descripcion = data.descripcion.trim(),
+                        progresiva = data.progresiva.trim(), etiquetas = data.etiquetas.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+                        incidenciaId = inc?.id, fase = if (inc != null) pr?.fase else null, sinDatos = false,
+                    )
+                },
+                lotes = db.lotes.filterNot { it.id in lotes },
+            )
+        }
+        for (fid in fids) runCatching { rewriteMetadata(pid, fid) }
+        return inc
     }
 
     fun photo(pid: String, fid: String): GeoPhotoMeta? = db(pid)?.fotos?.firstOrNull { it.id == fid }
@@ -229,7 +371,7 @@ class GeoPhotoStore(private val context: Context) {
     }
 
     /** Solo metadatos (sin volver a dibujar el sello): EXIF + XMP de las dos copias. */
-    suspend fun rewriteMetadata(pid: String, fid: String) = withContext(Dispatchers.IO) {
+    suspend fun rewriteMetadata(pid: String, fid: String) = fileMutex.withLock { withContext(Dispatchers.IO) {
         val db = db(pid) ?: return@withContext
         val m = db.fotos.firstOrNull { it.id == fid } ?: return@withContext
         val inc = db.incidencias.firstOrNull { it.id == m.incidenciaId }
@@ -237,10 +379,10 @@ class GeoPhotoStore(private val context: Context) {
         if (orig.isFile) GeoMetadata.write(orig, m, inc, db.proyecto, normalizeOrientation = false)
         val st = stampedFile(m)
         if (st.isFile) GeoMetadata.write(st, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
-    }
+    } }
 
     /** Dibuja el sello desde el original (ajustes y datos actuales; con mapa si ahora hay conexión). */
-    suspend fun restamp(pid: String, fid: String): GeoPhotoMeta? = withContext(Dispatchers.IO) {
+    suspend fun restamp(pid: String, fid: String): GeoPhotoMeta? = fileMutex.withLock { withContext(Dispatchers.IO) {
         val db = db(pid) ?: return@withContext null
         var m = db.fotos.firstOrNull { it.id == fid } ?: return@withContext null
         val inc = db.incidencias.firstOrNull { it.id == m.incidenciaId }
@@ -262,12 +404,14 @@ class GeoPhotoStore(private val context: Context) {
         GeoMetadata.write(tmp, m, inc, p, cameraSource = orig)
         if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
         GeoMetadata.write(orig, m, inc, p, normalizeOrientation = false)
-        val fm = m
-        edit(pid) { d -> d.copy(fotos = d.fotos.map { if (it.id == fid) fm else it }) }
-        fm
-    }
+        // Solo el estado del mapa: el resto de los datos pudo cambiar mientras se dibujaba (formulario del lote)
+        val ms = m.mapState
+        edit(pid) { d -> d.copy(fotos = d.fotos.map { if (it.id == fid) it.copy(mapState = ms) else it }) }
+        photo(pid, fid)
+    } }
 
     suspend fun deletePhoto(pid: String, fid: String) {
+        jobs[fid]?.cancelAndJoin()
         edit(pid) { db -> db.copy(fotos = db.fotos.filterNot { it.id == fid }) }
         withContext(Dispatchers.IO) { photoDir(pid, fid).deleteRecursively() }
     }

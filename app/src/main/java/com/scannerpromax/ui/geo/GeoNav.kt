@@ -11,7 +11,10 @@ import com.scannerpromax.di.AppContainer
 import com.scannerpromax.geo.FaseIncidencia
 import com.scannerpromax.ui.navigation.Routes
 
-/** Pantallas de «Foto GPS»: proyectos, galería del proyecto, captura, foto, incidencias y datos del proyecto. */
+/**
+ * Pantallas de «Foto GPS»: elegir proyecto → cámara (lote de fotos, Normal/Problema) → formulario del lote; proyectos,
+ * galería del proyecto, foto, incidencias y datos del proyecto.
+ */
 fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
     val pidArg = navArgument("pid") { type = NavType.StringType }
     composable(Routes.GEO) { entry ->
@@ -20,6 +23,18 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             onBack = { entry.ifActive(nav) { nav.popBackStack() } },
             onOpen = { pid -> entry.ifActive(nav) { nav.navigate(Routes.geoProject(pid)) } },
             onEdit = { pid -> entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },
+        )
+    }
+    composable(Routes.GEO_PICK) { entry ->
+        GeoPickScreen(
+            container = container,
+            onBack = { entry.ifActive(nav) { nav.popBackStack() } },
+            onPick = { pid ->
+                entry.ifActive(nav) {
+                    nav.navigate(Routes.geoCapture(pid)) { popUpTo(Routes.GEO_PICK) { inclusive = true } }
+                }
+            },
+            onManage = { entry.ifActive(nav) { nav.navigate(Routes.GEO) { launchSingleTop = true } } },
         )
     }
     composable(Routes.GEO_PROJECT, arguments = listOf(pidArg)) { entry ->
@@ -32,6 +47,7 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             onPhoto = { fid -> entry.ifActive(nav) { nav.navigate(Routes.geoPhoto(pid, fid)) } },
             onIncidents = { entry.ifActive(nav) { nav.navigate(Routes.geoIncidents(pid)) } },
             onEdit = { entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },
+            onCompleteBatch = { lote -> entry.ifActive(nav) { nav.navigate(Routes.geoBatch(pid, lote, "galeria")) } },
         )
     }
     composable(
@@ -43,12 +59,46 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
         ),
     ) { entry ->
         val a = entry.arguments
-        GeoCaptureScreen(
+        val pid = a?.getString("pid").orEmpty()
+        GeoShootScreen(
             container = container,
-            pid = a?.getString("pid").orEmpty(),
+            pid = pid,
             initialIncident = a?.getString("inc")?.takeIf { it.isNotBlank() },
             initialPhase = a?.getString("fase")?.let { f -> FaseIncidencia.entries.firstOrNull { it.name == f } },
             onBack = { entry.ifActive(nav) { nav.popBackStack() } },
+            onNext = { lote -> entry.ifActive(nav) { nav.navigate(Routes.geoBatch(pid, lote)) } },
+            onChangeProject = {
+                entry.ifActive(nav) { nav.navigate(Routes.GEO_PICK) { popUpTo(Routes.GEO_CAPTURE) { inclusive = true } } }
+            },
+        )
+    }
+    composable(
+        Routes.GEO_BATCH,
+        arguments = listOf(
+            pidArg,
+            navArgument("lote") { type = NavType.StringType },
+            navArgument("origen") { type = NavType.StringType; defaultValue = "camara" },
+        ),
+    ) { entry ->
+        val a = entry.arguments
+        val pid = a?.getString("pid").orEmpty()
+        val fromCamera = a?.getString("origen") != "galeria"
+        GeoBatchScreen(
+            container = container,
+            pid = pid,
+            loteId = a?.getString("lote").orEmpty(),
+            fromCamera = fromCamera,
+            onBack = { entry.ifActive(nav) { nav.popBackStack() } },
+            // «Guardar y seguir tomando»: vuelve a la cámara (empieza un lote nuevo con el mismo proyecto)
+            onContinue = { entry.ifActive(nav) { nav.popBackStack() } },
+            // «Terminar»: galería del proyecto (sin dejar la cámara ni el formulario detrás)
+            onFinish = {
+                entry.ifActive(nav) {
+                    val gallery = nav.previousGalleryOf(pid)
+                    if (gallery) nav.popBackStack(Routes.GEO_PROJECT, inclusive = false)
+                    else nav.navigate(Routes.geoProject(pid)) { popUpTo(Routes.GEO_CAPTURE) { inclusive = true } }
+                }
+            },
         )
     }
     composable(Routes.GEO_PHOTO, arguments = listOf(pidArg, navArgument("fid") { type = NavType.StringType })) { entry ->
@@ -74,10 +124,15 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             container = container,
             pid = entry.arguments?.getString("pid").orEmpty(),
             onBack = { entry.ifActive(nav) { nav.popBackStack() } },
-            onDeleted = { entry.ifActive(nav) { nav.popBackStack(Routes.GEO, inclusive = false) } },
+            onDeleted = { entry.ifActive(nav) { if (!nav.popBackStack(Routes.GEO, inclusive = false)) nav.popBackStack(Routes.HOME, inclusive = false) } },
         )
     }
 }
+
+/** ¿Hay más atrás una galería de ESTE proyecto (se llegó a la cámara desde ella)? */
+private fun NavHostController.previousGalleryOf(pid: String): Boolean = runCatching {
+    getBackStackEntry(Routes.GEO_PROJECT).arguments?.getString("pid") == pid
+}.getOrDefault(false)
 
 private inline fun NavBackStackEntry.ifActive(nav: NavHostController, action: () -> Unit) {
     if (nav.currentBackStackEntry?.id == id && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) action()

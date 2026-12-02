@@ -184,6 +184,27 @@ internal class CameraEngine(
     private val _zoom = MutableStateFlow(ZoomInfo())
     val zoom: StateFlow<ZoomInfo> = _zoom.asStateFlow()
 
+    private val _nightAvailable = MutableStateFlow(false)
+    /** La cámara ofrece la extensión NOCHE del fabricante (ver [setNightMode]). */
+    val nightAvailable: StateFlow<Boolean> = _nightAvailable.asStateFlow()
+
+    /**
+     * Solo medir la luz (sin detección de documento): con [detectionEnabled] = false, el análisis calcula cada
+     * ~0,7 s el brillo del frame y publica [tooDark] (Foto GPS: proponer el modo noche).
+     */
+    @Volatile var lightMeter: Boolean = false
+
+    /** Pedir la extensión NOCHE en lugar de AUTO/HDR (si existe). Cambiarla vuelve a enlazar la cámara. */
+    @Volatile private var preferNight = false
+
+    /** Activa o quita el modo noche del fabricante (hilo principal). Devuelve true si se volvió a enlazar. */
+    fun setNightMode(on: Boolean): Boolean {
+        if (on == preferNight) return false
+        preferNight = on
+        if (!_nightAvailable.value || provider == null || released) return false
+        return bindAll()
+    }
+
     /**
      * «Encuadre IA» en vivo (null = desactivado): la red corre en su propio hilo cada ~300 ms (600 ms en gama baja) sobre
      * el frame de análisis a media resolución; el acuerdo con el clásico va en [LiveDetection.neuralAgree].
@@ -400,8 +421,11 @@ internal class CameraEngine(
         val level = hardwareLevel(baseInfo)
 
         val em = extensions
+        val nightOk = em != null && !extensionHangs && runCatching { em.isExtensionAvailable(base, ExtensionMode.NIGHT) }.getOrDefault(false)
+        _nightAvailable.value = nightOk
         val extMode: Int? = if (em == null || extensionHangs) null else try {
             when {
+                preferNight && nightOk -> ExtensionMode.NIGHT
                 em.isExtensionAvailable(base, ExtensionMode.AUTO) -> ExtensionMode.AUTO
                 em.isExtensionAvailable(base, ExtensionMode.HDR) -> ExtensionMode.HDR
                 else -> null
@@ -593,7 +617,17 @@ internal class CameraEngine(
         imageAnalysis.setAnalyzer(analysisExecutor) { image ->
             try {
                 val now = SystemClock.elapsedRealtime()
-                if (!detectionEnabled || released || now - lastAnalysisAt < currentIntervalMs()) return@setAnalyzer
+                if (released) return@setAnalyzer
+                if (!detectionEnabled) {
+                    // Solo fotómetro (Foto GPS): brillo cada ~0,7 s
+                    if (lightMeter && now - lastAnalysisAt >= LIGHT_METER_MS) {
+                        lastAnalysisAt = now
+                        val y = image.planes[0]
+                        publishQuality(QualityAnalyzer.analyzeLuma(y.buffer, image.width, image.height, y.rowStride))
+                    }
+                    return@setAnalyzer
+                }
+                if (now - lastAnalysisAt < currentIntervalMs()) return@setAnalyzer
                 lastAnalysisAt = now
                 val plane = image.planes[0]
                 val rotation = image.imageInfo.rotationDegrees
@@ -1021,6 +1055,7 @@ internal class CameraEngine(
         const val MANUAL_FOCUS_HOLD_MS = 4_000L
         const val REFOCUS_AFTER_MS = 2_500L
         const val HANG_LIMIT = 2
+        const val LIGHT_METER_MS = 700L
         const val PREFS = "camera"
         const val KEY_QUALITY_HANG_COUNT = "quality_hang_count"
         const val KEY_EXT_HANG_COUNT = "extension_hang_count"

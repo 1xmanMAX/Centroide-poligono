@@ -110,6 +110,7 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
                             title = p.nombre,
                             subtitle = listOfNotNull(
                                 "${db.fotos.size} fotos",
+                                db.fotos.count { it.sinDatos }.takeIf { it > 0 }?.let { "$it sin datos" },
                                 if (open > 0) "$open incidencia(s) abierta(s)" else null,
                                 p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" },
                             ).joinToString(" · "),
@@ -121,9 +122,15 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
             }
         }
         item {
-            InsetGroup(header = "Cámara", footer = "La cámara del teléfono aplica su HDR, modo noche e IA; la app añade la ubicación y el sello a una copia y conserva el original intacto.") {
-                item { ToggleRow("Usar la cámara del teléfono", settings.camaraNativa, { v -> store.updateSettings { it.copy(camaraNativa = v) } }, icon = AppIcons.Camera) }
-                item { ToggleRow("Ráfaga: volver a la cámara tras cada foto", settings.rafaga, { v -> store.updateSettings { it.copy(rafaga = v) } }, icon = AppIcons.Bolt) }
+            InsetGroup(
+                header = "Cámara",
+                footer = "Por defecto se usa la cámara de la app con la mejora del fabricante (HDR/Auto y Noche si el teléfono las ofrece) " +
+                    "y los botones «Todo normal» / «Hay un problema» y «Siguiente» sobre la imagen. «Usar la cámara del teléfono» abre la app de " +
+                    "cámara del sistema para cada foto (todo su procesado, también modos que no se ofrecen a otras apps) con una pantalla " +
+                    "intermedia con los mismos botones. En los dos casos se conserva el original intacto y el sello va en una copia.",
+            ) {
+                item { ToggleRow("Usar la cámara del teléfono", settings.camaraTelefono, { v -> store.updateSettings { it.copy(camaraTelefono = v) } }, icon = AppIcons.Camera) }
+                if (settings.camaraTelefono) item { ToggleRow("Volver a abrirla tras cada foto", settings.rafaga, { v -> store.updateSettings { it.copy(rafaga = v) } }, icon = AppIcons.Bolt) }
                 item { ToggleRow("Copiar la foto con sello a la galería", settings.copiarAGaleria, { v -> store.updateSettings { it.copy(copiarAGaleria = v) } }, icon = AppIcons.Gallery) }
             }
         }
@@ -155,6 +162,7 @@ internal fun GeoProjectScreen(
     onPhoto: (String) -> Unit,
     onIncidents: () -> Unit,
     onEdit: () -> Unit,
+    onCompleteBatch: (String) -> Unit = {},
 ) {
     val store = container.geoPhotos
     val dbs by store.dbs.collectAsState()
@@ -179,6 +187,29 @@ internal fun GeoProjectScreen(
             Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Tomar fotos") }
         },
     ) {
+        val pendientes = db.lotesSinDatos()
+        if (pendientes.isNotEmpty()) item {
+            SectionLabel("Fotos sin datos")
+            Card {
+                Text(
+                    "${pendientes.sumOf { it.second.size }} foto(s) en ${pendientes.size} lote(s) aún sin descripción. Complétalas para que salgan bien en el panel.",
+                    color = MaterialTheme.ui.label,
+                )
+                pendientes.forEach { (lote, fs) ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onCompleteBatch(lote.ifEmpty { "-" }) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        fs.take(4).forEach { f -> FileImage(thumbFile(store, f), Modifier.size(44.dp).clip(RoundedCornerShape(6.dp))) }
+                        Column(Modifier.weight(1f)) {
+                            Text("${fs.size} foto(s) · ${fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId)}", color = MaterialTheme.ui.label, maxLines = 1)
+                            if (db.lotes.firstOrNull { it.id == lote }?.problema == true) Text("Marcado: hay un problema", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.labelSmall)
+                        }
+                        SinDatosBadge("Completar")
+                    }
+                }
+            }
+        }
         item {
             InsetGroup {
                 item { NavigationRow("Incidencias y retrasos", onIncidents, icon = AppIcons.Warning, value = if (open > 0) "$open abiertas" else "${db.incidencias.size}") }
@@ -216,9 +247,12 @@ internal fun GeoProjectScreen(
 @Composable
 private fun PhotoTile(store: GeoPhotoStore, f: GeoPhotoMeta, incs: List<Incidencia>, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.ui.card).clickable(onClick = onClick)) {
-        FileImage(store.stampedFile(f), Modifier.fillMaxWidth().aspectRatio(1f))
+        Box {
+            FileImage(thumbFile(store, f), Modifier.fillMaxWidth().aspectRatio(1f))
+            if (f.sinDatos) SinDatosBadge(modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+        }
         Column(Modifier.padding(6.dp)) {
-            Text(f.codigo + (f.partida?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(f.codigo + (f.partida?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.ui.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(fmtDateTime(f.captureTimeMs, f.timeZoneId), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.secondaryLabel, maxLines = 1)
             val inc = incs.firstOrNull { it.id == f.incidenciaId }
             if (inc != null) Text("${inc.codigo} ${f.fase?.label.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.orange, maxLines = 1)
@@ -335,7 +369,7 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
     var fase by rememberSaveable(fid) { mutableStateOf(m.fase) }
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val dirty = desc != m.descripcion || ref != m.ref || prog != m.progresiva || tags != m.etiquetas.joinToString(", ") ||
+    val dirty = m.sinDatos || desc != m.descripcion || ref != m.ref || prog != m.progresiva || tags != m.etiquetas.joinToString(", ") ||
         partida != m.partida || incId != m.incidenciaId || fase != m.fase
     fun save(restamp: Boolean) {
         busy = true
@@ -346,6 +380,7 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
                         descripcion = desc.trim(), ref = ref.trim(), progresiva = prog.trim(), partida = partida,
                         etiquetas = tags.split(',').map { t -> t.trim() }.filter { t -> t.isNotEmpty() },
                         incidenciaId = incId, fase = if (incId == null) null else (fase ?: FaseIncidencia.SEGUIMIENTO),
+                        sinDatos = false,
                     )
                 }
             }.onSuccess { toast(ctx, if (restamp) "Guardado y sello actualizado" else "Guardado en los metadatos") }
@@ -365,7 +400,7 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
         },
     ) {
         item {
-            val file = if (showOriginal) store.originalFile(m) else store.stampedFile(m)
+            val file = if (showOriginal) store.originalFile(m) else thumbFile(store, m)
             FileImage(file, Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(10.dp)).aspectRatio(4f / 3f), maxPx = 1600, crop = false)
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(!showOriginal, { showOriginal = false }, { Text("Con sello") })
@@ -394,6 +429,13 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
                 m.clockDiffMs?.let { d -> if (kotlin.math.abs(d) > 30_000) Text("El reloj del teléfono difería ${d / 1000} s de la hora GPS", color = MaterialTheme.ui.orange) }
                 m.address?.let { Text(it) }
                 if (m.mapState == MapState.OFFLINE) Text("Se estampó sin conexión: «Guardar y re-estampar» con internet añade el mapa.", color = MaterialTheme.ui.secondaryLabel)
+            }
+        }
+        if (m.sinDatos) item {
+            Gap(8)
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                SinDatosBadge()
+                Text("  Foto aún sin datos: rellénalos y pulsa Guardar.", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
             }
         }
         item {
@@ -486,10 +528,8 @@ internal fun GeoIncidentsScreen(
                         OutlinedButton(onClick = { onCapture(i.id, if (hasStart) FaseIncidencia.SEGUIMIENTO else FaseIncidencia.INICIO) }) {
                             Text(if (hasStart) "Foto de seguimiento" else "Foto de INICIO")
                         }
-                        OutlinedButton(onClick = {
-                            scope.launch { store.updateIncident(pid, i.id) { it.copy(finMs = System.currentTimeMillis()) } }
-                            onCapture(i.id, FaseIncidencia.FIN)
-                        }) { Text("Cerrar con foto FIN") }
+                        // la fase FIN del lote cierra la incidencia al guardar sus datos
+                        OutlinedButton(onClick = { onCapture(i.id, FaseIncidencia.FIN) }) { Text("Cerrar con foto FIN") }
                         TextButton(onClick = { scope.launch { store.updateIncident(pid, i.id) { it.copy(finMs = System.currentTimeMillis()) } } }) { Text("Cerrar sin foto") }
                     } else {
                         TextButton(onClick = { scope.launch { store.updateIncident(pid, i.id) { it.copy(finMs = null) } } }) { Text("Reabrir") }

@@ -166,9 +166,20 @@ fun EscanerTheme(darkTheme: Boolean? = null, dynamicColor: Boolean = false, cont
             colorScheme = scheme,
             typography = AppTypography,
             shapes = AppShapes,
-            content = content,
+            content = { ThemedContent(scheme, content) },
         )
     }
+}
+
+/**
+ * Color de texto/iconos por defecto = `onBackground` del tema. Sin esto, todo `Text`/`Icon` sin color explícito fuera
+ * de un `Surface` (casi toda la app dibuja sus fondos con `Modifier.background`) usa el valor de fábrica de
+ * [androidx.compose.material3.LocalContentColor], NEGRO, y en el tema oscuro quedaba negro sobre negro/gris (Foto GPS,
+ * tarjetas y diálogos propios…).
+ */
+@Composable
+internal fun ThemedContent(scheme: ColorScheme, content: @Composable () -> Unit) {
+    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onBackground, content = content)
 }
 
 /**
@@ -199,7 +210,7 @@ fun ForcedDarkTheme(content: @Composable () -> Unit) {
         }
     }
     CompositionLocalProvider(LocalUiColors provides ui) {
-        MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = content)
+        MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = { ThemedContent(scheme, content) })
     }
 }
 
