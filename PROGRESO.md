@@ -473,3 +473,5 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
 - Riesgos / falta probar en móvil: rotación real de CameraX y EXIF con extensiones del fabricante; toques en la capa girada;
   teclas de volumen; bloqueo en vertical; batería del GPS compartido; pantalla negra breve del «auto»; proyectos existentes pasan a
   4:3 por defecto → sus NUEVAS fotos verticales se recortan (las antiguas no cambian).
+
+- 2026-12-02: libre-geoflujo integrado en libre; Libre 1.9.0 (versionCode 10) compilado y entregado. 780 tests, 10 omitidos, 0 fallos. Pendiente: prueba en móvil real (rotación CameraX/EXIF con extensiones, teclas de volumen).
