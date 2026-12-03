@@ -328,4 +328,22 @@ data class GeoSettings(
     val fixTimeoutSec: Int = 30,
     /** Ya se explicó el uso de la ubicación y de OpenStreetMap. */
     val disclosureAccepted: Boolean = false,
+    /** Última compresión elegida al exportar el ZIP (por defecto HD, como Telegram). */
+    val compresionExport: CompresionExport = CompresionExport.HD,
 )
+
+/**
+ * Compresión de las fotos SOLO al exportar el ZIP (las fotos guardadas en la app no se tocan). Parámetros de Telegram
+ * Android (DrKLO/Telegram): `AndroidUtilities.getPhotoSize(highQuality)` = 2560 px (HD) o 1280 px (normal) de lado
+ * largo máximo, y `SendMessagesHelper.generatePhotoSizes` codifica en JPEG con calidad 99 (HD) u 80 (normal).
+ * [ladoLargo] 0 = sin reducir; [calidad] 0 = sin recodificar (copia byte a byte).
+ */
+@Serializable
+enum class CompresionExport(val label: String, val ladoLargo: Int, val calidad: Int, val clave: String) {
+    HD("HD (como Telegram)", 2560, 99, "hd"),
+    ESTANDAR("Estándar", 1280, 80, "estandar"),
+    ORIGINAL("Original (sin comprimir)", 0, 0, "original");
+
+    val comprime: Boolean get() = calidad > 0
+    val detalle: String get() = if (comprime) "lado largo ≤ $ladoLargo px, JPEG $calidad" else "archivos tal cual, con todos sus metadatos"
+}

@@ -153,9 +153,9 @@ internal fun online(ctx: Context): Boolean = runCatching {
     cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 }.getOrDefault(false)
 
-/** Archivo de la miniatura: con sello si ya está hecho; si no (aún en segundo plano), la recortada o el original. */
+/** Archivo de la miniatura: la vista previa con sello si ya está hecha; si no (aún en segundo plano), el original. */
 internal fun thumbFile(store: GeoPhotoStore, m: GeoPhotoMeta): File =
-    store.stampedFile(m).takeIf { it.isFile } ?: store.cleanFile(m).takeIf { it.isFile } ?: store.originalFile(m)
+    store.stampedFile(m).takeIf { it.isFile } ?: store.originalFile(m)
 
 /**
  * Posición para una foto: la del instante del disparo; si aún no hay, se espera hasta [waitMs] a la primera posición
@@ -702,8 +702,6 @@ private fun InAppGeoCamera(
                     }
                     GpsLine(live, hasPerm, onPermission)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // formato de salida: un toque cambia 4:3 → 16:9 → original (se recuerda en el proyecto)
-                        OverlayChip("▭ " + project.formato.corto, active = project.formato != FormatoFoto.ORIGINAL) { actions.onFormat(project.formato.next()) }
                         val ext = info?.extension
                         OverlayChip(if (ext != null) "Mejora: $ext" else "Calidad máx.")
                         if (nightAvailable) OverlayChip("Noche", active = night) {

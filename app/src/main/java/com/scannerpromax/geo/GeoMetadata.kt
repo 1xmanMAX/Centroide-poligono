@@ -139,8 +139,14 @@ object GeoMetadata {
      * Escribe EXIF + XMP en [file] (JPEG). [cameraSource] = JPEG del que copiar las etiquetas de cámara (el original
      * cuando [file] es la versión con sello, recodificada).
      */
-    fun write(file: File, meta: GeoPhotoMeta, inc: Incidencia? = null, p: Proyecto? = null, cameraSource: File? = null, normalizeOrientation: Boolean = cameraSource != null) {
+    fun write(
+        file: File, meta: GeoPhotoMeta, inc: Incidencia? = null, p: Proyecto? = null, cameraSource: File? = null,
+        normalizeOrientation: Boolean = cameraSource != null,
+        /** Dimensiones de [file] (copias que salen del dispositivo): ImageWidth/Length y PixelX/YDimension. */
+        width: Int? = null, height: Int? = null,
+    ) {
         val exif = ExifInterface(file.absolutePath)
+        if (width != null && height != null) setDimensions(exif, width, height)
         cameraSource?.takeIf { it.isFile && it != file }?.let { src ->
             runCatching {
                 val o = ExifInterface(src.absolutePath)
@@ -210,14 +216,26 @@ object GeoMetadata {
         ExifInterface.TAG_GPS_SATELLITES, ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
     )
 
-    /** Copia EXIF (sin orientación: [dst] ya está derecho) y XMP de [src] a [dst] (copias reducidas). */
-    fun copyMetadata(src: File, dst: File) {
+    /**
+     * Copia EXIF (sin orientación: [dst] ya está derecho) y XMP de [src] a [dst] (copias reducidas o comprimidas). Solo
+     * etiquetas conocidas: nunca la miniatura EXIF ni las dimensiones del original; con [width]/[height] se escriben
+     * las de [dst] (ImageWidth/ImageLength y PixelXDimension/PixelYDimension).
+     */
+    fun copyMetadata(src: File, dst: File, width: Int? = null, height: Int? = null) {
         val o = ExifInterface(src.absolutePath)
         val e = ExifInterface(dst.absolutePath)
         for (t in COPY_TAGS) o.getAttribute(t)?.let { e.setAttribute(t, it) }
         e.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+        if (width != null && height != null) setDimensions(e, width, height)
         e.saveAttributes()
         JpegXmp.read(src.readBytes())?.let { writeXmp(dst, it) }
+    }
+
+    private fun setDimensions(e: ExifInterface, width: Int, height: Int) {
+        e.setAttribute(ExifInterface.TAG_IMAGE_WIDTH, width.toString())
+        e.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, height.toString())
+        e.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, width.toString())
+        e.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, height.toString())
     }
 
     fun writeXmp(file: File, xmp: String) {

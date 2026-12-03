@@ -103,6 +103,10 @@ class GeoCropStoreTest {
         return store.photo(pid, m.id)!!
     }
 
+    /** Foto final SIN sello tal como sale del teléfono a resolución completa (ya no se guarda recorte.jpg). */
+    private fun clean(m: GeoPhotoMeta): File =
+        File(ctx.cacheDir, "clean_${m.id}.jpg").also { store.panelPhoto(m, stamped = false, modo = CompresionExport.ORIGINAL, dst = it) }
+
     private fun size(f: File): Pair<Int, Int> = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(f.absolutePath, it) }.let { it.outWidth to it.outHeight }
     private fun sha(f: File) = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
     private fun pixelsOfOriginal(f: File): IntArray = BitmapFactory.decodeFile(f.absolutePath).let { b -> IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) } }
@@ -153,8 +157,9 @@ class GeoCropStoreTest {
         assertNotNull(r)
         assertEquals(0.21875f, r!!.top, 1e-4f); assertEquals(1f, r.width, 1e-4f); assertEquals(0.5625f, r.height, 1e-4f)
         assertFalse(m.recorteManual)
-        val orig = store.originalFile(m); val clean = store.cleanFile(m); val st = store.stampedFile(m)
-        assertTrue(clean.isFile && clean != orig)
+        val orig = store.originalFile(m); val clean = clean(m); val st = store.stampedFile(m)
+        // en el teléfono NO se guarda copia recortada: el recorte es un parámetro y se aplica al salir
+        assertFalse(File(store.photoDir(pid, m.id), "recorte.jpg").exists())
         assertEquals(900 to 675, size(clean))
         assertEquals(900 to 675, size(st))
         // el original sigue siendo el JPEG de la cámara (píxeles intactos; solo se le añadieron metadatos)
@@ -191,11 +196,11 @@ class GeoCropStoreTest {
         val m2 = store.setCrop(pid, m.id, r169, FormatoFoto.HORIZONTAL_16_9)!!
         assertTrue(m2.recorteManual); assertEquals(FormatoFoto.HORIZONTAL_16_9, m2.formato)
         assertEquals(0f, m2.recorte!!.top, 1e-4f)
-        val (cw, ch) = size(store.cleanFile(m2))
+        val (cw, ch) = size(clean(m2))
         assertEquals(900, cw); assertEquals(16f / 9f, cw.toFloat() / ch, 0.01f)
         assertEquals(cw to ch, size(store.stampedFile(m2)))
         // ahora SÍ se ve la franja azul de arriba
-        assertTrue(isBlue(BitmapFactory.decodeFile(store.cleanFile(m2).absolutePath).getPixel(450, 3)))
+        assertTrue(isBlue(BitmapFactory.decodeFile(clean(m2).absolutePath).getPixel(450, 3)))
         save("3_vertical_ajustado_169_sello.jpg", store.stampedFile(m2))
         // el original no se tocó (ni bytes: setCrop no reescribe sus metadatos)
         assertArrayEquals(origSha, sha(store.originalFile(m2)))
@@ -211,7 +216,7 @@ class GeoCropStoreTest {
         // «Original» = sin recorte: la foto final vuelve a ser el original (vertical) y el archivo recortado se borra
         val m4 = store.setCrop(pid, m.id, null, FormatoFoto.ORIGINAL)!!
         assertNull(m4.recorte)
-        assertEquals(store.originalFile(m4), store.cleanFile(m4))
+        assertEquals(900 to 1200, size(clean(m4)))
         assertFalse(File(store.photoDir(pid, m.id), m4.cleanFile).exists())
         assertEquals(900 to 1200, size(store.stampedFile(m4)))
     }

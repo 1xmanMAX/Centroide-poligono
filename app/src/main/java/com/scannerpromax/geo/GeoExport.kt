@@ -23,6 +23,51 @@ data class ExportRange(val nombre: String, val desdeDia: Long, val hastaDia: Lon
     }
 }
 
+/**
+ * Una foto tal como entró en el ZIP: tamaño del archivo de la app ([bytesOriginal]: `foto.jpg` u `original.jpg`) y
+ * del exportado ([bytesExportado]), dimensiones de la exportada (null = copia byte a byte, no se midió), si se
+ * preparó para el panel ([procesada]: recorte, reducción y/o JPEG nuevo; false = el archivo de la app tal cual), si se
+ * recortó ([recortada]) y, en la copia con sello, si el sello se dibujó a la resolución de salida ([reestampada]).
+ */
+data class FotoComprimida(
+    val bytesOriginal: Long,
+    val bytesExportado: Long,
+    val ancho: Int? = null,
+    val alto: Int? = null,
+    val procesada: Boolean = false,
+    val reestampada: Boolean = false,
+    val recortada: Boolean = false,
+) {
+    companion object {
+        fun copia(f: File) = FotoComprimida(f.length(), f.length())
+    }
+}
+
+/** Totales de la compresión de una exportación (todas las copias con y sin sello; sin para_ia/). */
+data class ResumenCompresion(val archivos: Int, val bytesOriginal: Long, val bytesExportado: Long) {
+    val ahorroPct: Double get() = if (bytesOriginal <= 0) 0.0 else 100.0 * (bytesOriginal - bytesExportado) / bytesOriginal
+
+    /** «48 MB → 9 MB (−81 %)». */
+    fun texto(): String {
+        val pct = Math.round(ahorroPct).toInt()
+        return "${mb(bytesOriginal)} → ${mb(bytesExportado)}" + if (pct > 0) " (−$pct %)" else ""
+    }
+
+    companion object {
+        fun of(rows: List<IndexRow>): ResumenCompresion {
+            val all = rows.flatMap { listOfNotNull(it.stampedComp, it.originalComp) }
+            return ResumenCompresion(all.size, all.sumOf { it.bytesOriginal }, all.sumOf { it.bytesExportado })
+        }
+
+        /** Megabytes legibles: «9 MB», «1,4 MB», «850 KB». */
+        fun mb(b: Long): String = when {
+            b >= 10L * 1024 * 1024 -> "${Math.round(b / 1048576.0)} MB"
+            b >= 1024L * 1024 -> String.format(java.util.Locale("es"), "%.1f MB", b / 1048576.0)
+            else -> "${Math.max(1L, Math.round(b / 1024.0))} KB"
+        }
+    }
+}
+
 /** Fila del índice (una por foto exportada): rutas dentro de la carpeta raíz del ZIP. */
 data class IndexRow(
     val meta: GeoPhotoMeta,
@@ -31,11 +76,13 @@ data class IndexRow(
     val stampedPath: String? = null,
     val originalPath: String? = null,
     val aiPath: String? = null,
+    val stampedComp: FotoComprimida? = null,
+    val originalComp: FotoComprimida? = null,
 )
 
 /**
  * ZIP de un proyecto y periodo para el panel fotográfico del informe mensual: fotos por partida e incidencia (con y/o
- * sin etiqueta; los archivos se copian byte a byte, con todos sus metadatos), índice (Excel .xlsx + CSV UTF-8 con BOM),
+ * sin etiqueta; byte a byte o comprimidas como Telegram según [CompresionExport], siempre con sus metadatos), índice (Excel .xlsx + CSV UTF-8 con BOM),
  * resumen de incidencias (.xlsx + CSV) y puntos KML (Google Earth / QGIS). Sin Android: probado en la JVM.
  */
 object GeoExport {
@@ -85,9 +132,18 @@ object GeoExport {
         original: (GeoPhotoMeta) -> File?,
         zone: ZoneId = ZoneId.systemDefault(),
         nowMs: Long = System.currentTimeMillis(),
-        /** Copia reducida para la IA (src → dst, conservando metadatos); null = sin carpeta para_ia/. */
-        reduceForAi: ((File, File) -> Boolean)? = null,
+        /** Copia reducida para la IA (foto, archivo de la app → dst, conservando metadatos); null = sin carpeta para_ia/. */
+        reduceForAi: ((GeoPhotoMeta, File, File) -> Boolean)? = null,
         tmpDir: File? = null,
+        /** Compresión de las copias con/sin sello (solo se anota en el manifiesto; la hace [compress]). */
+        compresion: CompresionExport = CompresionExport.ORIGINAL,
+        /**
+         * Prepara la copia para el panel (foto, ¿con sello?, archivo de la app → archivo temporal). null (o error) o
+         * `procesada = false` = va el archivo de la app tal cual. Nunca escribe en el archivo de la app.
+         */
+        compress: ((GeoPhotoMeta, Boolean, File, File) -> FotoComprimida?)? = null,
+        /** Progreso (fotos hechas, total). */
+        onProgress: ((Int, Int) -> Unit)? = null,
     ): List<IndexRow> {
         val p = db.proyecto
         val photos = photosIn(db, range, zone)
@@ -110,28 +166,42 @@ object GeoExport {
                 ExportVariant.ORIGINAL -> listOf("" to false)
                 ExportVariant.BOTH -> listOf("Con etiqueta/" to true, "Sin etiqueta/" to false)
             }
-            for (m in photos) {
+            for ((idx, m) in photos.withIndex()) {
+                onProgress?.invoke(idx, photos.size)
                 val inc = m.incidenciaId?.let { incById[it] }
                 var first: String? = null
                 var stampedPath: String? = null
                 var originalPath: String? = null
+                var stampedComp: FotoComprimida? = null
+                var originalComp: FotoComprimida? = null
                 for ((prefix, isStamped) in variants) {
                     val f = (if (isStamped) stamped(m) else original(m))?.takeIf { it.isFile } ?: continue
                     var path = "$rootName/$prefix${folderOf(m, p, inc, zone)}/${fileName(m, inc)}"
                     var k = 2
                     while (!used.add(path)) path = "$rootName/$prefix${folderOf(m, p, inc, zone)}/${fileName(m, inc, "_$k")}".also { k++ }
-                    putFile(path, f)
+                    // copia comprimida en un temporal (de una en una: nunca varias fotos en memoria); el archivo de la app no se toca
+                    var comp = FotoComprimida.copia(f)
+                    if (compress != null && tmpDir != null) {
+                        val t = File(tmpDir, "zip_${m.id}_${if (isStamped) "s" else "o"}.jpg")
+                        try {
+                            val r = runCatching { compress(m, isStamped, f, t) }.getOrNull()
+                            if (r != null && r.procesada && t.isFile && t.length() > 0) {
+                                putFile(path, t)
+                                comp = r.copy(bytesExportado = t.length())
+                            } else putFile(path, f)
+                        } finally { t.delete() }
+                    } else putFile(path, f)
                     val rel = path.removePrefix("$rootName/")
                     if (first == null) first = rel
-                    if (isStamped) stampedPath = rel else originalPath = rel
+                    if (isStamped) { stampedPath = rel; stampedComp = comp } else { originalPath = rel; originalComp = comp }
                 }
-                // copia reducida para la IA: del original (la imagen sin franja) o, si no hay, de la etiquetada
+                // copia reducida para la IA: de la foto final sin sello (el original recortado) o, si no hay, de la etiquetada
                 var aiPath: String? = null
                 if (first != null && reduceForAi != null && tmpDir != null) {
                     val src = original(m)?.takeIf { it.isFile } ?: stamped(m)?.takeIf { it.isFile }
                     if (src != null) {
                         val t = File(tmpDir, "ia_${m.id}.jpg")
-                        if (runCatching { reduceForAi(src, t) }.getOrDefault(false) && t.isFile) {
+                        if (runCatching { reduceForAi(m, src, t) }.getOrDefault(false) && t.isFile) {
                             val rel = "para_ia/${m.codigo}.jpg"
                             putFile("$rootName/$rel", t)
                             aiPath = rel
@@ -139,16 +209,17 @@ object GeoExport {
                         t.delete()
                     }
                 }
-                if (first != null) rows += IndexRow(m, first, inc, stampedPath, originalPath, aiPath)
+                if (first != null) rows += IndexRow(m, first, inc, stampedPath, originalPath, aiPath, stampedComp, originalComp)
             }
+            onProgress?.invoke(photos.size, photos.size)
             val fotosSheet = indexTable(rows, p)
             val incSheet = incidentTable(incs, db.fotos, nowMs, zone)
             put("$rootName/indice_fotos.csv", csv(fotosSheet))
             put("$rootName/incidencias.csv", csv(incSheet))
             put("$rootName/indice.xlsx", Xlsx.build(listOf("Fotos" to fotosSheet, "Incidencias" to incSheet)))
             put("$rootName/puntos.kmz", kmz(kml(p, rows)))
-            put("$rootName/manifiesto.json", GeoManifest.build(db, range, variant, rows, incs, nowMs, zone).toByteArray(Charsets.UTF_8))
-            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, range, variant, rows.size, incs.size, reduceForAi != null, nowMs).toByteArray(Charsets.UTF_8))
+            put("$rootName/manifiesto.json", GeoManifest.build(db, range, variant, rows, incs, nowMs, zone, compresion).toByteArray(Charsets.UTF_8))
+            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, range, variant, rows.size, incs.size, reduceForAi != null, nowMs, compresion, ResumenCompresion.of(rows)).toByteArray(Charsets.UTF_8))
         }
         return rows
     }

@@ -53,7 +53,16 @@ data class CaptureContext(
 /**
  * «Foto GPS»: proyectos/obras con sus fotos georreferenciadas e incidencias, en
  * `filesDir/geofoto/proyectos/<pid>/` (db.json, logos/, fotos/<fid>/{original.jpg, foto.jpg}). Teselas del mapa en
- * `filesDir/geofoto/tiles/`. El original NUNCA se recodifica (píxeles intactos; solo se le añaden EXIF/XMP).
+ * `filesDir/geofoto/tiles/`.
+ *
+ * Modelo NO destructivo (en el dispositivo todo queda editable, a calidad máxima):
+ * - `original.jpg` = el JPEG de la cámara (calidad 100), FUENTE DE VERDAD: nunca se recodifica (solo EXIF/XMP).
+ * - El encuadre/recorte, el formato y el sello son PARÁMETROS (db.json + XMP): se cambian cuando se quiera sin perder nada.
+ * - `foto.jpg` = vista previa con el sello (resolución completa, JPEG 100): caché regenerable desde el original
+ *   ([restamp]). Las fotos antiguas que solo tienen `foto.jpg` con franja siguen funcionando igual.
+ * - Ya no se guarda `recorte.jpg` (las versiones anteriores lo escribían; se borra al cargar).
+ * - Al SALIR del dispositivo (ZIP, compartir) se hace todo para el panel: original → recorte → reducción (HD/Estándar,
+ *   como Telegram) → sello a la resolución de salida → JPEG → EXIF/XMP ([panelPhoto]).
  *
  * Disponible solo en el canal libre ([enabled]): la versión de Google Play no declara el permiso de ubicación.
  */
@@ -107,25 +116,43 @@ class GeoPhotoStore(private val context: Context) {
     fun stampedFile(m: GeoPhotoMeta) = File(photoDir(m.proyectoId, m.id), m.stampedFile)
     fun originalFile(m: GeoPhotoMeta) = File(photoDir(m.proyectoId, m.id), m.originalFile)
 
-    /**
-     * Foto final SIN sello: la recortada (formato horizontal) si la foto tiene recorte; si no, el original. Es la que
-     * va al ZIP «Sin etiqueta» y a para_ia/. Mientras se prepara (segundo plano) puede no existir aún.
-     */
-    fun cleanFile(m: GeoPhotoMeta): File = if (m.recorte != null) File(photoDir(m.proyectoId, m.id), m.cleanFile) else originalFile(m)
+    /** `recorte.jpg` de versiones anteriores (ya no se usa: el recorte se aplica al vuelo desde el original). */
+    private fun legacyCleanFile(m: GeoPhotoMeta) = File(photoDir(m.proyectoId, m.id), m.cleanFile)
 
     private fun loadAll(): Map<String, ProyectoDb> = projectsDir.listFiles()?.filter { it.isDirectory }
         ?.mapNotNull { d -> File(d, "db.json").takeIf { it.isFile }?.let { runCatching { json.decodeFromString(ProyectoDb.serializer(), it.readText()) }.getOrNull() } }
+        ?.map { migrate(it) }
         ?.associateBy { it.proyecto.id }.orEmpty()
+
+    /**
+     * Fotos de versiones anteriores: sin formato (= se tomaron sin recorte) quedan como «Original» (nada cambia en
+     * ellas; el encuadre se puede ajustar después), y su `recorte.jpg` (copia recortada, ya innecesaria) se borra si
+     * el original existe. Si hubo cambios se guarda el db.json.
+     */
+    private fun migrate(db: ProyectoDb): ProyectoDb {
+        for (m in db.fotos) {
+            val legacy = legacyCleanFile(m)
+            if (legacy.isFile && originalFile(m).isFile) legacy.delete()
+        }
+        if (db.fotos.none { it.formato == null }) return db
+        val out = db.copy(fotos = db.fotos.map { if (it.formato == null) it.copy(formato = FormatoFoto.ORIGINAL, recorte = null) else it })
+        runCatching { writeDb(out) }
+        return out
+    }
 
     fun db(pid: String): ProyectoDb? = _dbs.value[pid]
 
     private fun persist(db: ProyectoDb) {
+        writeDb(db)
+        _dbs.value = _dbs.value + (db.proyecto.id to db)
+    }
+
+    private fun writeDb(db: ProyectoDb) {
         val d = projectDir(db.proyecto.id).apply { mkdirs() }
         val f = File(d, "db.json")
         val tmp = File(d, ".db.tmp")
         tmp.writeText(json.encodeToString(ProyectoDb.serializer(), db))
         if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() }
-        _dbs.value = _dbs.value + (db.proyecto.id to db)
     }
 
     private suspend fun edit(pid: String, f: (ProyectoDb) -> ProyectoDb): ProyectoDb = mutex.withLock {
@@ -574,8 +601,6 @@ class GeoPhotoStore(private val context: Context) {
         if (orig.isFile) GeoMetadata.write(orig, m, inc, db.proyecto, normalizeOrientation = false)
         val st = stampedFile(m)
         if (st.isFile) GeoMetadata.write(st, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
-        val clean = cleanFile(m)
-        if (m.recorte != null && clean.isFile) GeoMetadata.write(clean, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
     } }
 
     /**
@@ -592,16 +617,10 @@ class GeoPhotoStore(private val context: Context) {
         val p = db.proyecto
         if (applyCurrent) m = m.copy(stampLogos = p.logos, stampCfg = p.stamp, logoVersion = p.logoVersion)
         val cfg = m.stampCfg ?: p.stamp
-        // foto final = original derecho, recortado si el formato lo pide; el sello va DESPUÉS, sobre ella
-        val photo = cropped(BitmapIO.decode(orig.absolutePath, 24_000_000), m.recorte)
-        val crop = m.recorte
-        val cleanDst = File(photoDir(pid, fid), m.cleanFile)
-        if (crop != null) {
-            val tmpC = File(cleanDst.parentFile, ".${cleanDst.name}.tmp")
-            tmpC.outputStream().buffered(64 * 1024).use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-            GeoMetadata.write(tmpC, m, inc, p, cameraSource = orig)
-            if (!tmpC.renameTo(cleanDst)) { tmpC.copyTo(cleanDst, true); tmpC.delete() }
-        } else if (cleanDst.isFile) cleanDst.delete()
+        // vista previa = original derecho, recortado si el formato lo pide (al vuelo: no se guarda copia recortada);
+        // el sello va DESPUÉS, sobre ella
+        val photo = decodeFinal(m, 0)
+        legacyCleanFile(m).takeIf { it.isFile }?.delete()
         val logos = loadLogos(pid, m.stampLogos ?: p.logos)
         val (out, mapState) = try {
             StampRenderer.render(photo, m, p, logos, tiles, cfgOverride = cfg)
@@ -612,7 +631,7 @@ class GeoPhotoStore(private val context: Context) {
         val dst = stampedFile(m)
         val tmp = File(dst.parentFile, ".${dst.name}.tmp")
         try {
-            tmp.outputStream().buffered(64 * 1024).use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            tmp.outputStream().buffered(64 * 1024).use { out.compress(Bitmap.CompressFormat.JPEG, CALIDAD_ALMACEN, it) }
         } finally { out.recycle() }
         GeoMetadata.write(tmp, m, inc, p, cameraSource = orig)
         if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
@@ -723,33 +742,172 @@ class GeoPhotoStore(private val context: Context) {
     }
 
     /**
-     * Copia reducida para la IA: lado largo ≤ [maxSide], JPEG 85, con el EXIF (GPS, fechas, descripciones) y el XMP
-     * del archivo de origen.
+     * Foto final DERECHA (orientación EXIF aplicada), recortada según [m] (`recorte`), con lado largo ≤ [maxSide]
+     * (0 = resolución completa, hasta [MAX_DECODE_PX] en memoria), desde `original.jpg`. Decodifica ya reducida
+     * (ImageDecoder / inSampleSize, sin cargar la foto entera si no hace falta) y termina con una reducción por mitades
+     * (sin aliasing).
      */
-    fun reduceForAi(src: File, dst: File, maxSide: Int = 1600): Boolean {
-        val bmp = BitmapIO.decodeThumbnail(src.absolutePath, maxSide)
+    fun decodeFinal(m: GeoPhotoMeta, maxSide: Int = 0): Bitmap {
+        val path = originalFile(m).absolutePath
+        val (w, h) = BitmapIO.decodeBounds(path)
+        if (w <= 0 || h <= 0) throw java.io.IOException("No se pudo leer la foto ${m.codigo}")
+        val r = m.recorte?.takeUnless { it.isFull }
+        val long = maxOf(w * (r?.width ?: 1f), h * (r?.height ?: 1f)).toDouble()
+        // un poco más grande que la salida: el último paso (≤ 2×) es una reducción suave y exacta
+        val s = if (maxSide > 0 && long > maxSide) minOf(1.0, maxSide / long * 1.15) else 1.0
+        val budget = minOf(MAX_DECODE_PX.toDouble(), w.toDouble() * h * s * s).toLong().coerceAtLeast(64L * 64L).toInt()
+        var bmp = cropped(BitmapIO.decode(path, budget), r)
+        if (maxSide > 0 && maxOf(bmp.width, bmp.height) > maxSide) {
+            val t = try { BitmapIO.thumbnail(bmp, maxSide) } finally { bmp.recycle() }
+            bmp = t
+        }
+        return bmp
+    }
+
+    /**
+     * Copia reducida para la IA (para_ia/): foto final sin sello (ya recortada), lado largo ≤ [maxSide], JPEG 85, con
+     * los metadatos (GPS, fechas, descripciones) de la foto.
+     */
+    fun reduceForAi(m: GeoPhotoMeta, dst: File, maxSide: Int = 1600): Boolean {
+        val bmp = decodeFinal(m, maxSide)
+        val w = bmp.width; val h = bmp.height
         try {
             dst.outputStream().buffered().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         } finally { bmp.recycle() }
-        GeoMetadata.copyMetadata(src, dst)
+        writeExportMetadata(m, dst, w, h)
         return true
     }
 
-    /** ZIP de exportación del proyecto [pid] en [out] (ver [GeoExport]). */
-    suspend fun export(pid: String, range: ExportRange, variant: ExportVariant, paraIa: Boolean, out: File): List<IndexRow> = withContext(Dispatchers.IO) {
+    /** EXIF + XMP actuales de [m] en una copia que sale del dispositivo (derecha), con su ancho y alto. */
+    private fun writeExportMetadata(m: GeoPhotoMeta, dst: File, w: Int, h: Int) {
+        val db = db(m.proyectoId)
+        val cur = db?.fotos?.firstOrNull { it.id == m.id } ?: m
+        val inc = db?.incidencias?.firstOrNull { it.id == cur.incidenciaId }
+        GeoMetadata.write(
+            dst, cur, inc, db?.proyecto, cameraSource = originalFile(cur).takeIf { it.isFile },
+            normalizeOrientation = true, width = w, height = h,
+        )
+    }
+
+    /**
+     * Foto LISTA PARA EL PANEL (lo que sale del dispositivo: ZIP, compartir) en [dst]: original → recorte (encuadre
+     * guardado) → reducción de alta calidad al tamaño de [modo] (HD 2560 px / Estándar 1280 px, como Telegram; Original
+     * = resolución completa) → sello dibujado A ESA RESOLUCIÓN si [stamped] (texto nítido, sin escalar letras) → JPEG
+     * con la calidad de [modo] (Original = 100) → EXIF/XMP de la foto (GPS, fecha, descripción oculta, recorte…), con
+     * el ancho y alto nuevos y sin miniatura. Nada de la app se modifica.
+     *
+     * Fotos cuyo `foto.jpg` no se puede reproducir igual (franja de versiones anteriores, falta un logo, el mapa no
+     * saldría como en la app): se reduce su `foto.jpg`.
+     */
+    fun panelPhoto(m: GeoPhotoMeta, stamped: Boolean, modo: CompresionExport, dst: File): FotoComprimida {
+        val db = db(m.proyectoId)
+        val cur = db?.fotos?.firstOrNull { it.id == m.id } ?: m
+        val maxSide = if (modo.comprime) modo.ladoLargo else 0
+        val quality = if (modo.comprime) modo.calidad else CALIDAD_ALMACEN
+        var restamped = false
+        val out: Bitmap = if (!stamped) decodeFinal(cur, maxSide) else {
+            val st = stampedFile(cur)
+            val fresh = restampForExport(cur, maxSide, st.takeIf { it.isFile }?.let { BitmapIO.decodeBounds(it.absolutePath) })
+            when {
+                fresh != null -> { restamped = true; fresh }
+                st.isFile -> if (maxSide > 0) BitmapIO.decodeThumbnail(st.absolutePath, maxSide) else BitmapIO.decode(st.absolutePath, MAX_DECODE_PX)
+                else -> throw java.io.IOException("La foto ${cur.codigo} aún no tiene sello")
+            }
+        }
+        val w = out.width; val h = out.height
+        try {
+            dst.outputStream().buffered(64 * 1024).use {
+                if (!out.compress(Bitmap.CompressFormat.JPEG, quality, it)) throw java.io.IOException("No se pudo codificar la foto")
+            }
+        } finally { out.recycle() }
+        writeExportMetadata(cur, dst, w, h)
+        return FotoComprimida(0, dst.length(), w, h, procesada = true, reestampada = restamped, recortada = cur.recorte?.isFull == false)
+    }
+
+    /**
+     * Copia de una foto para el ZIP ([src] = el archivo de la app de esa variante: `foto.jpg` u `original.jpg`).
+     * procesada = false → va [src] tal cual: en «Original» cuando no hay nada que hacer (con sello = `foto.jpg`; sin
+     * sello y sin recorte = `original.jpg`, byte a byte), y en HD/Estándar si la copia no sale más pequeña y [src] ya es
+     * la foto final (con sello, o sin recorte).
+     */
+    fun compressForExport(m: GeoPhotoMeta, stamped: Boolean, src: File, dst: File, modo: CompresionExport): FotoComprimida {
+        val cropped = m.recorte?.isFull == false
+        val srcIsFinal = stamped || !cropped
+        if (!modo.comprime && srcIsFinal) return FotoComprimida.copia(src)
+        val r = panelPhoto(m, stamped, modo, dst)
+        if (srcIsFinal && dst.length() >= src.length()) return FotoComprimida.copia(src)
+        return r.copy(bytesOriginal = src.length(), bytesExportado = dst.length())
+    }
+
+    /**
+     * Sello dibujado sobre la foto final a la resolución de salida (lado largo ≤ [maxSide]), con el sello y los logos
+     * de la propia foto; null si no se reproduciría como su `foto.jpg` ([stampedSize]; null = no existe).
+     */
+    private fun restampForExport(m: GeoPhotoMeta, maxSide: Int, stampedSize: Pair<Int, Int>?): Bitmap? = runCatching {
+        val db = db(m.proyectoId) ?: return null
+        val p = db.proyecto
+        val cfg = m.stampCfg ?: p.stamp
+        val rels = m.stampLogos ?: p.logos
+        val logos = loadLogos(m.proyectoId, rels)
+        var photo: Bitmap? = null
+        try {
+            if (cfg.fields.logos && logos.size != rels.size) return null
+            val ph = decodeFinal(m, maxSide).also { photo = it }
+            // misma proporción que la vista previa con sello (las antiguas con franja debajo no la tienen)
+            if (stampedSize != null && stampedSize.second > 0 &&
+                kotlin.math.abs(ph.width.toDouble() / ph.height - stampedSize.first.toDouble() / stampedSize.second) > 0.01
+            ) return null
+            val res = StampRenderer.render(ph, m, p, logos, tiles, cfgOverride = cfg)
+            // el mapa debe salir igual que en la app (con mapa, o el panel «sin conexión»)
+            val expected = if (cfg.fields.map && m.fix != null) m.mapState else MapState.OFF
+            if (stampedSize != null && res.mapState != expected) { res.bitmap.recycle(); return null }
+            res.bitmap
+        } finally { photo?.recycle(); logos.forEach { it.recycle() } }
+    }.getOrNull()
+
+    /**
+     * Foto suelta para compartir (sale del dispositivo): lista para el panel con la compresión elegida en Ajustes,
+     * con o sin sello, en [dst].
+     */
+    suspend fun sharePhoto(pid: String, fid: String, stamped: Boolean, dst: File): File = fileMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val m = photo(pid, fid) ?: throw IllegalStateException("Foto inexistente")
+            dst.parentFile?.mkdirs()
+            panelPhoto(m, stamped, settings.value.compresionExport, dst)
+            dst
+        }
+    }
+
+    /**
+     * ZIP de exportación del proyecto [pid] en [out] (ver [GeoExport]): fotos listas para el panel ([panelPhoto]) con
+     * la [compresion] elegida (HD/Estándar como Telegram, u Original). Las fotos de la app nunca se modifican.
+     */
+    suspend fun export(
+        pid: String, range: ExportRange, variant: ExportVariant, paraIa: Boolean, out: File,
+        compresion: CompresionExport = CompresionExport.ORIGINAL, onProgress: ((Int, Int) -> Unit)? = null,
+    ): List<IndexRow> = withContext(Dispatchers.IO) {
         val db = db(pid) ?: throw IllegalStateException("Proyecto inexistente")
         val tmp = File(context.cacheDir, "geo_export_tmp").apply { deleteRecursively(); mkdirs() }
         try {
             out.outputStream().use { o ->
                 GeoExport.writeZip(
-                    db, range, variant, o, ::stampedFile, ::cleanFile,
-                    reduceForAi = if (paraIa) { a, b -> reduceForAi(a, b) } else null, tmpDir = tmp,
+                    db, range, variant, o, ::stampedFile, ::originalFile,
+                    reduceForAi = if (paraIa) { m, _, b -> reduceForAi(m, b) } else null, tmpDir = tmp,
+                    compresion = compresion,
+                    compress = { m, st, a, b -> compressForExport(m, st, a, b, compresion) },
+                    onProgress = onProgress,
                 )
             }
         } finally { tmp.deleteRecursively() }
     }
 
     companion object {
+        /** Calidad JPEG de todo lo que la app GUARDA en el dispositivo (vista previa con sello): máxima. */
+        const val CALIDAD_ALMACEN = 100
+
+        /** Tope de píxeles al decodificar una foto (memoria: 24 MP ≈ 96 MB). */
+        const val MAX_DECODE_PX = 24_000_000
+
         /** Solo en el canal libre (la de Google Play no declara ACCESS_FINE_LOCATION). */
         val enabled: Boolean get() = BuildConfig.LIBRE
 

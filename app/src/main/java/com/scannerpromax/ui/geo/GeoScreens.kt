@@ -50,10 +50,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.scannerpromax.di.AppContainer
+import com.scannerpromax.geo.CompresionExport
 import com.scannerpromax.geo.ExportRange
 import com.scannerpromax.geo.ExportVariant
 import com.scannerpromax.geo.FaseIncidencia
 import com.scannerpromax.geo.GeoExport
+import com.scannerpromax.geo.ResumenCompresion
 import com.scannerpromax.geo.GeoPhotoMeta
 import com.scannerpromax.geo.GeoPhotoStore
 import com.scannerpromax.geo.Incidencia
@@ -144,6 +146,27 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
                 item { ToggleRow("Usar la cámara del teléfono", settings.camaraTelefono, { v -> store.updateSettings { it.copy(camaraTelefono = v) } }, icon = AppIcons.Camera) }
                 if (settings.camaraTelefono) item { ToggleRow("Volver a abrirla tras cada foto", settings.rafaga, { v -> store.updateSettings { it.copy(rafaga = v) } }, icon = AppIcons.Bolt) }
                 item { ToggleRow("Copiar la foto con sello a la galería", settings.copiarAGaleria, { v -> store.updateSettings { it.copy(copiarAGaleria = v) } }, icon = AppIcons.Gallery) }
+            }
+        }
+        item {
+            InsetGroup(
+                header = "Fotos que salen del teléfono",
+                footer = "En el teléfono las fotos se guardan siempre en ORIGINAL (calidad máxima) y el encuadre, el formato y el sello se " +
+                    "pueden cambiar cuando quieras sin perder nada. Al exportar el ZIP o compartir una foto salen listas para el panel " +
+                    "fotográfico: recortadas al formato del proyecto (Horizontal 4:3 por defecto; 16:9 u Original en Configurar del " +
+                    "proyecto), reducidas como en Telegram, con el sello a esa resolución y con todos sus metadatos (GPS, fecha, descripciones).",
+            ) {
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Compresión", fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CompresionExport.entries.forEach { c ->
+                                FilterChip(settings.compresionExport == c, { store.updateSettings { it.copy(compresionExport = c) } }, { Text(c.label) })
+                            }
+                        }
+                        Text(settings.compresionExport.detalle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.ui.secondaryLabel)
+                    }
+                }
             }
         }
     }
@@ -332,7 +355,7 @@ private fun PhotoTile(store: GeoPhotoStore, f: GeoPhotoMeta, incs: List<Incidenc
     }
 }
 
-/** Exportar ZIP: periodo, copias con/sin etiqueta, copias reducidas para IA; luego compartir o guardar en Descargas. */
+/** Exportar ZIP: periodo, copias con/sin etiqueta, compresión, copias reducidas para IA; luego compartir o guardar en Descargas. */
 @Composable
 private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: String?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -346,8 +369,11 @@ private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: St
     var hasta by remember { mutableStateOf(LocalDate.now().toString()) }
     var variant by remember { mutableStateOf(ExportVariant.BOTH) }
     var paraIa by remember { mutableStateOf(true) }
+    // última compresión elegida (por defecto HD, como Telegram)
+    var compresion by remember { mutableStateOf(store.settings.value.compresionExport) }
     var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Pair<File, Int>?>(null) }
+    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var result by remember { mutableStateOf<Triple<File, Int, ResumenCompresion>?>(null) }
     fun range(): ExportRange? = when {
         custom -> runCatching { ExportRange("${LocalDate.parse(desde.trim())} a ${LocalDate.parse(hasta.trim())}", LocalDate.parse(desde.trim()).toEpochDay(), LocalDate.parse(hasta.trim()).toEpochDay()) }.getOrNull()
         period == null -> ExportRange.ALL
@@ -360,9 +386,24 @@ private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: St
         text = {
             val r = result
             if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(28.dp)); Box(Modifier.width(12.dp)); Text("Preparando fotos y datos…")
+                CircularProgressIndicator(Modifier.size(28.dp)); Box(Modifier.width(12.dp))
+                val pr = progress
+                Text(
+                    if (pr != null && pr.second > 0 && pr.first < pr.second) {
+                        (if (compresion.comprime) "Comprimiendo fotos " else "Preparando fotos ") + "${pr.first + 1} de ${pr.second}…"
+                    } else "Preparando fotos y datos…",
+                )
             } else if (r != null) {
-                Text("${r.second} fotos · ${r.first.length() / 1024 / 1024} MB.\nIncluye manifiesto.json y LEEME_PARA_IA.md con la instrucción para que una IA redacte el panel fotográfico.")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${r.second} fotos · ZIP de ${ResumenCompresion.mb(r.first.length())}.")
+                    if (r.third.archivos > 0) {
+                        Text(
+                            (if (compresion.comprime) "Fotos ${compresion.label}: " else "Fotos sin comprimir: ") + r.third.texto(),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text("Incluye manifiesto.json y LEEME_PARA_IA.md con la instrucción para que una IA redacte el panel fotográfico.")
+                }
             } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Periodo", fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -378,6 +419,18 @@ private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: St
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ExportVariant.entries.forEach { v -> FilterChip(variant == v, { variant = v }, { Text(v.label) }) }
                 }
+                Text("Compresión", fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompresionExport.entries.forEach { c -> FilterChip(compresion == c, { compresion = c }, { Text(c.label) }) }
+                }
+                Text(
+                    when (compresion) {
+                        CompresionExport.HD -> "Como Telegram HD: lado largo hasta 2560 px, JPEG 99. Conserva GPS, fecha y descripciones."
+                        CompresionExport.ESTANDAR -> "Como Telegram normal: lado largo hasta 1280 px, JPEG 80. Mucho más liviano; sello legible."
+                        CompresionExport.ORIGINAL -> "Las fotos tal cual están en la app (más pesado)."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.ui.secondaryLabel,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(paraIa, { paraIa = it })
                     Text("Copias reducidas para IA (1600 px, carpeta para_ia/)")
@@ -394,12 +447,15 @@ private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: St
             else TextButton(enabled = !busy && range() != null, onClick = {
                 val rr = range() ?: return@TextButton
                 busy = true
+                progress = null
+                val modo = compresion
+                store.updateSettings { it.copy(compresionExport = modo) }
                 scope.launch {
                     runCatching {
                         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
                         val out = File(dir, GeoExport.safe("${p.nombre} - ${rr.nombre}", 90) + ".zip")
-                        val rows = store.export(pid, rr, variant, paraIa, out)
-                        result = out to rows.size
+                        val rows = store.export(pid, rr, variant, paraIa, out, modo) { done, total -> progress = done to total }
+                        result = Triple(out, rows.size, ResumenCompresion.of(rows))
                     }.onFailure { toast(ctx, "No se pudo exportar: ${it.message}") }
                     busy = false
                 }
@@ -479,9 +535,19 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
                 FilterChip(!showOriginal, { showOriginal = false }, { Text("Con sello") })
                 FilterChip(showOriginal, { showOriginal = true }, { Text("Original") })
                 TextButton(onClick = { cropping = true }) { Text("Ajustar encuadre") }
-                TextButton(onClick = {
+                TextButton(enabled = !busy, onClick = {
+                    // sale del teléfono: lista para el panel (recorte, compresión de Ajustes, sello a esa resolución)
                     val n = GeoExport.fileName(m, db.incidencias.firstOrNull { it.id == m.incidenciaId })
-                    shareFiles(ctx, container, listOf(file to n), "image/jpeg", "Compartir foto")
+                    val stamped = !showOriginal
+                    busy = true
+                    scope.launch {
+                        runCatching {
+                            val dst = File(File(ctx.cacheDir, "share"), "foto_" + m.id + (if (stamped) "_sello" else "") + ".jpg")
+                            store.sharePhoto(pid, fid, stamped, dst)
+                        }.onSuccess { shareFiles(ctx, container, listOf(it to n), "image/jpeg", "Compartir foto") }
+                            .onFailure { toast(ctx, "No se pudo preparar la foto: ${it.message}") }
+                        busy = false
+                    }
                 }) { Text("Compartir") }
             }
         }

@@ -250,7 +250,8 @@ internal fun GeoProjectEditScreen(container: AppContainer, pid: String, onBack: 
                 Text(
                     "En los informes las fotos van en horizontal. Con un formato horizontal, la foto tomada con el teléfono en vertical " +
                         "se recorta centrada (puedes «Ajustar encuadre» en el lote o en la foto) y el sello se pone sobre la foto recortada. " +
-                        "El original sin recortar se guarda siempre. Afecta a las fotos nuevas.",
+                        "El original sin recortar se guarda siempre (calidad máxima) y el recorte se aplica al exportar o compartir: " +
+                        "puedes cambiar el encuadre o el formato de cada foto cuando quieras. Afecta a las fotos nuevas.",
                     color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,
                 )
             }
