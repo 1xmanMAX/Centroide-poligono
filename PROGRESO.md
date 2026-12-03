@@ -500,3 +500,4 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   defecto, originales intactos al exportar/compartir/editar encuadre, Original byte a byte, migración). Banco:
   `-PgeoCompBench=salida.md -PgeoCompSamples=DIR` (12/24/50 MP sintéticas: HD ≈1,4–1,7 MB, Estándar ≈55–110 KB).
 - Riesgo: almacenamiento ≈ original + foto.jpg q100 (≈2× el original por foto); HD a q99 pesa ≈1,5–2,5 MB por foto real.
+- Verificado: `testDebugUnitTest assembleDebug` → 788 tests, 11 omitidos (10 + banco), 0 fallos; APK debug compila.
