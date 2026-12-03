@@ -475,3 +475,28 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   4:3 por defecto → sus NUEVAS fotos verticales se recortan (las antiguas no cambian).
 
 - 2026-12-02: libre-geoflujo integrado en libre; Libre 1.9.0 (versionCode 10) compilado y entregado. 780 tests, 10 omitidos, 0 fallos. Pendiente: prueba en móvil real (rotación CameraX/EXIF con extensiones, teclas de volumen).
+
+
+## En curso (2026-12-03): Foto GPS — compresión HD al exportar (como Telegram)
+- Solo en la exportación ZIP; las fotos de la app no se tocan. Opciones HD (por defecto) / Estándar / Original.
+- Agente en worktree, rama `libre-geocompresion` (desde libre 46eb366). Notas: /tmp/claude-0/bench/notes_geocompresion.md.
+- Al terminar: merge en libre, versionCode 11 / 1.10.0, APK libre firmado.
+
+### Hecho en `libre-geocompresion` (2026-12-03, pendiente de integrar en libre)
+- **Compresión al salir del teléfono (como Telegram Android):** HD = lado largo 2560 px, JPEG 99; Estándar = 1280 px,
+  JPEG 80 (AndroidUtilities.getPhotoSize + SendMessagesHelper.generatePhotoSizes); Original = sin recodificar.
+  Diálogo «Exportar ZIP» › Compresión (HD por defecto, recuerda la última) y Ajustes › Foto GPS › «Fotos que salen del
+  teléfono». Progreso «Comprimiendo fotos N de M» y ahorro al terminar («48 MB → 9 MB (−81 %)»).
+- **Almacenamiento no destructivo a calidad máxima:** original.jpg (cámara, JPEG 100) = fuente de verdad, nunca se
+  recodifica; recorte/formato/sello = parámetros (db.json + XMP); foto.jpg = vista previa con sello regenerable, ahora
+  JPEG 100 (antes 92); recorte.jpg ya NO se guarda (antes q95; los antiguos se borran al cargar). Fotos antiguas sin
+  formato → «Original» (nada cambia; su foto.jpg con franja se respeta al exportar).
+- **Al salir (ZIP con/sin sello, Compartir foto):** original → recorte (manual o centrado; 4:3 por defecto) → reducción
+  por mitades → sello dibujado a la resolución de salida (StampRenderer) → JPEG → EXIF/XMP actuales con ancho/alto, sin
+  miniatura. para_ia/ igual (1600 px, JPEG 85). Manifiesto: bloque `compresion` + `fotos[].compresion`; LEEME lo explica.
+- Cámara: chip de formato quitado (el formato va en Configurar del proyecto). CameraEngine ya capturaba en
+  MAXIMIZE_QUALITY + JPEG 100 (sin cambios).
+- Tests: geo/GeoCompresionTest (calidad 100 al guardar, dimensiones/calidad HD y Estándar, metadatos, manifiesto, 4:3 por
+  defecto, originales intactos al exportar/compartir/editar encuadre, Original byte a byte, migración). Banco:
+  `-PgeoCompBench=salida.md -PgeoCompSamples=DIR` (12/24/50 MP sintéticas: HD ≈1,4–1,7 MB, Estándar ≈55–110 KB).
+- Riesgo: almacenamiento ≈ original + foto.jpg q100 (≈2× el original por foto); HD a q99 pesa ≈1,5–2,5 MB por foto real.

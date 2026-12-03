@@ -275,6 +275,8 @@ tasks.withType<Test>().configureEach {
         // [-PperfOnly=texto] [-PperfGolden=reset]
         "perfBench" to "perf.bench", "perfLabel" to "perf.label", "perfReps" to "perf.reps", "perfOnly" to "perf.only",
         "perfGolden" to "perf.golden", "perfCfg" to "perf.cfg",
+        // GeoCompresionTest.bancoCompresion (Foto GPS, compresión al exportar): -PgeoCompBench=salida.md [-PgeoCompSamples=DIR]
+        "geoCompBench" to "geo.comp.bench", "geoCompSamples" to "geo.comp.samples",
     ).forEach { (p, sp) ->
         (project.findProperty(p) as String?)?.let { systemProperty(sp, it) }
     }

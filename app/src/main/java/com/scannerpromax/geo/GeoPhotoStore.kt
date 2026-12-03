@@ -756,12 +756,31 @@ class GeoPhotoStore(private val context: Context) {
         // un poco más grande que la salida: el último paso (≤ 2×) es una reducción suave y exacta
         val s = if (maxSide > 0 && long > maxSide) minOf(1.0, maxSide / long * 1.15) else 1.0
         val budget = minOf(MAX_DECODE_PX.toDouble(), w.toDouble() * h * s * s).toLong().coerceAtLeast(64L * 64L).toInt()
-        var bmp = cropped(BitmapIO.decode(path, budget), r)
-        if (maxSide > 0 && maxOf(bmp.width, bmp.height) > maxSide) {
-            val t = try { BitmapIO.thumbnail(bmp, maxSide) } finally { bmp.recycle() }
-            bmp = t
+        val bmp = cropped(BitmapIO.decode(path, budget), r)
+        if (maxSide <= 0 || long <= maxSide) return bmp
+        // tamaño exacto de salida, calculado sobre el recorte a resolución completa (sin errores de redondeo)
+        val k = maxSide / long
+        val tw = maxOf(1, Math.round((w * (r?.width ?: 1f)).toDouble() * k).toInt()).coerceAtMost(maxSide)
+        val th = maxOf(1, Math.round((h * (r?.height ?: 1f)).toDouble() * k).toInt()).coerceAtMost(maxSide)
+        return scaleExact(bmp, tw, th)
+    }
+
+    /** [src] reducido a [tw]×[th] por mitades exactas (promedio 2×2) y un último paso bilineal ≤ 2× (recicla [src]). */
+    private fun scaleExact(src: Bitmap, tw: Int, th: Int): Bitmap {
+        var cur = src
+        try {
+            while (cur.width / 2 >= tw && cur.height / 2 >= th) {
+                val half = Bitmap.createScaledBitmap(cur, cur.width / 2, cur.height / 2, true)
+                if (half !== cur) cur.recycle()
+                cur = half
+            }
+            if (cur.width == tw && cur.height == th) return cur
+            val out = Bitmap.createScaledBitmap(cur, tw, th, true)
+            if (out !== cur) cur.recycle()
+            return out
+        } catch (oom: OutOfMemoryError) {
+            cur.recycle(); throw oom
         }
-        return bmp
     }
 
     /**
