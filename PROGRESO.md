@@ -475,3 +475,9 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
   4:3 por defecto → sus NUEVAS fotos verticales se recortan (las antiguas no cambian).
 
 - 2026-12-02: libre-geoflujo integrado en libre; Libre 1.9.0 (versionCode 10) compilado y entregado. 780 tests, 10 omitidos, 0 fallos. Pendiente: prueba en móvil real (rotación CameraX/EXIF con extensiones, teclas de volumen).
+
+
+## En curso (2026-12-03): Foto GPS — compresión HD al exportar (como Telegram)
+- Solo en la exportación ZIP; las fotos de la app no se tocan. Opciones HD (por defecto) / Estándar / Original.
+- Agente en worktree, rama `libre-geocompresion` (desde libre 46eb366). Notas: /tmp/claude-0/bench/notes_geocompresion.md.
+- Al terminar: merge en libre, versionCode 11 / 1.10.0, APK libre firmado.
