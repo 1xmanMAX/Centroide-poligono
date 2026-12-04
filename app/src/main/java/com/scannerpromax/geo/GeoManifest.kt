@@ -90,10 +90,20 @@ object GeoManifest {
                         put("partidas_afectadas", JsonArray(i.partidas.map { JsonPrimitive(it) }))
                         put("descripcion", s(i.descripcion))
                         put("fotos", buildJsonArray {
-                            db.fotos.filter { it.incidenciaId == i.id && it.id in exported }.sortedBy { it.captureTimeMs }.forEach { f ->
+                            db.fotos.filter { it.incidenciaId == i.id && it.id in exported }.sortedWith(GeoExport.CRONOLOGICO).forEach { f ->
                                 add(buildJsonObject { put("id", JsonPrimitive(f.id)); put("n", JsonPrimitive(f.numero)); put("fase", s(f.fase?.label)) })
                             }
                         })
+                    })
+                }
+            })
+            // transparencia: fotos cuya fecha y hora se editó a mano (sello y EXIF con la fecha elegida)
+            put("fotos_con_fecha_editada", buildJsonArray {
+                rows.map { it.meta }.filter { it.fechaEditada }.forEach { m ->
+                    add(buildJsonObject {
+                        put("id", JsonPrimitive(m.id)); put("codigo", JsonPrimitive(m.codigo))
+                        put("fecha_hora", JsonPrimitive(GeoMetadata.isoTime(m.captureTimeMs, TimeZone.getTimeZone(m.timeZoneId))))
+                        put("fecha_captura_real", JsonPrimitive(GeoMetadata.isoTime(m.capturaRealMs, TimeZone.getTimeZone(m.capturaRealZona))))
                     })
                 }
             })
@@ -112,6 +122,9 @@ object GeoManifest {
                         })
                         put("fecha_hora", JsonPrimitive(GeoMetadata.isoTime(m.captureTimeMs, TimeZone.getTimeZone(m.timeZoneId))))
                         put("zona_horaria", JsonPrimitive(m.timeZoneId))
+                        put("fecha_editada", JsonPrimitive(m.fechaEditada))
+                        put("fecha_captura_real", if (!m.fechaEditada) JsonNull else JsonPrimitive(GeoMetadata.isoTime(m.capturaRealMs, TimeZone.getTimeZone(m.capturaRealZona))))
+                        put("fecha_editada_en", m.fechaEditadaEnMs?.takeIf { m.fechaEditada }?.let { JsonPrimitive(GeoMetadata.isoTime(it, TimeZone.getTimeZone(m.timeZoneId))) } ?: JsonNull)
                         put("hora_gnss_utc", m.gnssTimeMs?.let { JsonPrimitive(GeoMetadata.isoTime(it, TimeZone.getTimeZone("UTC"))) } ?: JsonNull)
                         put("ubicacion", if (f == null) JsonNull else buildJsonObject {
                             put("lat", JsonPrimitive(f.lat)); put("lon", JsonPrimitive(f.lon))
@@ -175,6 +188,8 @@ object GeoManifest {
     fun readmeForAi(
         p: Proyecto, r: ExportRange, v: ExportVariant, nFotos: Int, nInc: Int, paraIa: Boolean, nowMs: Long,
         compresion: CompresionExport = CompresionExport.ORIGINAL, resumen: ResumenCompresion? = null,
+        /** Fotos exportadas con la fecha y hora editadas a mano (se listan para no ocultarlo). */
+        fechasEditadas: List<GeoPhotoMeta> = emptyList(),
     ): String {
         val comp = if (compresion.comprime) {
             "Compresión de las fotos: **${compresion.label}** (${compresion.detalle}; mismos parámetros que Telegram Android" +
@@ -182,12 +197,17 @@ object GeoManifest {
                 "el sello se vuelve a dibujar a la resolución de salida (texto nítido). Tamaños por foto en `manifiesto.json` → `fotos[].compresion`."
         } else "Compresión de las fotos: **${compresion.label}** (archivos tal cual salen de la app)."
         val fecha = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(nowMs))
+        val editadas = if (fechasEditadas.isEmpty()) "Fechas: ninguna foto tiene la fecha y hora editada (todas llevan la del reloj del teléfono al tomarla)." else
+            "**Fechas editadas a mano (${fechasEditadas.size}):** " + fechasEditadas.sortedWith(GeoExport.CRONOLOGICO).joinToString("; ") { m ->
+                "${m.codigo} → ${GeoMetadata.isoTime(m.captureTimeMs, TimeZone.getTimeZone(m.timeZoneId))} (captura real ${GeoMetadata.isoTime(m.capturaRealMs, TimeZone.getTimeZone(m.capturaRealZona))})"
+            } + ". En ellas el sello, `fecha_hora` y el EXIF DateTimeOriginal llevan la fecha elegida; la real está en `fecha_captura_real` (manifiesto y XMP `geofoto:fecha_captura_real`, con `geofoto:fecha_editada=true` y `geofoto:fecha_editada_en`). La hora GPS (EXIF GPSTimeStamp, `hora_gnss_utc`) es la de los satélites y no se cambia."
         val periodo = r.nombre + if (r != ExportRange.ALL) " (${LocalDate.ofEpochDay(r.desdeDia)} a ${LocalDate.ofEpochDay(r.hastaDia)})" else ""
         return """
 # Fotos de obra para el panel fotográfico — ${p.nombre}
 
 Exportado el $fecha con ESCÁNER PRO MAX (Foto GPS). Periodo: **$periodo**. Fotos: **$nFotos**. Incidencias: **$nInc**.
 $comp
+$editadas
 ${if (p.cui.isNotBlank()) "CUI: ${p.cui}. " else ""}${if (p.entidad.isNotBlank()) "Entidad: ${p.entidad}. " else ""}${if (p.contratista.isNotBlank()) "Contratista: ${p.contratista}. " else ""}${if (p.supervision.isNotBlank()) "Supervisión: ${p.supervision}. " else ""}${if (p.lugar.isNotBlank()) "Ubicación: ${p.lugar}." else ""}
 
 Este ZIP NO es el panel fotográfico: contiene las fotos y TODOS sus datos para que una IA (u otra persona) lo redacte.
@@ -211,8 +231,9 @@ Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
 - `proyecto`: obra, entidad, contratista, supervision, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
 - `partidas[]`: codigo, nombre.
 - `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
+- `fotos_con_fecha_editada[]`: id, codigo, fecha_hora (elegida) y fecha_captura_real de cada foto con la fecha editada.
 - `compresion`: modo (hd, estandar, original), lado_largo_max_px, calidad_jpeg, bytes_original_total, bytes_exportado_total, ahorro_pct.
-- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), compresion (por copia: procesada, recortada, bytes_original = archivo en la app, bytes_exportado, ancho, alto, sello_redibujado), fecha_hora (ISO-8601 con desfase, hora local), hora_gnss_utc, ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, formato (4:3, 16:9 u original), recorte (null = foto entera; si no, x, y, ancho y alto en fracciones de la foto original, proporción y modo automatico_centrado o manual: las fotos verticales se recortan a horizontal y el sello se dibuja sobre la foto ya recortada), lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
+- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), compresion (por copia: procesada, recortada, bytes_original = archivo en la app, bytes_exportado, ancho, alto, sello_redibujado), fecha_hora (ISO-8601 con desfase, hora local; si se editó, la fecha elegida), fecha_editada (true = la fecha y hora se corrigieron a mano en la app), fecha_captura_real (la del reloj del teléfono al tomarla; null si no se editó), fecha_editada_en (cuándo se editó), hora_gnss_utc (hora de los satélites, nunca se edita), ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, formato (4:3, 16:9 u original), recorte (null = foto entera; si no, x, y, ancho y alto en fracciones de la foto original, proporción y modo automatico_centrado o manual: las fotos verticales se recortan a horizontal y el sello se dibuja sobre la foto ya recortada), lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
 
 Los mismos datos van DENTRO de cada JPEG: XMP (`dc:description` = descripción detallada; espacio `geofoto:` con UtmZone, UtmEasting, UtmNorthing, Partida, PartidaName, Ref, Sequence, Incident, IncidentPhase, IncidentStart, IncidentEnd…) y EXIF (GPS, DateTimeOriginal + OffsetTimeOriginal, ImageDescription, UserComment con el resumen en ASCII).
 

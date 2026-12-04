@@ -598,7 +598,8 @@ class GeoPhotoStore(private val context: Context) {
         val m = db.fotos.firstOrNull { it.id == fid } ?: return@withContext
         val inc = db.incidencias.firstOrNull { it.id == m.incidenciaId }
         val orig = originalFile(m)
-        if (orig.isFile) GeoMetadata.write(orig, m, inc, db.proyecto, normalizeOrientation = false)
+        // el original conserva SIEMPRE la fecha con la que se tomó (aunque se haya editado la de la foto)
+        if (orig.isFile) GeoMetadata.write(orig, m.comoCapturada(), inc, db.proyecto, normalizeOrientation = false)
         val st = stampedFile(m)
         if (st.isFile) GeoMetadata.write(st, m, inc, db.proyecto, cameraSource = orig.takeIf { it.isFile })
     } }
@@ -635,7 +636,7 @@ class GeoPhotoStore(private val context: Context) {
         } finally { out.recycle() }
         GeoMetadata.write(tmp, m, inc, p, cameraSource = orig)
         if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
-        if (touchOriginal) GeoMetadata.write(orig, m, inc, p, normalizeOrientation = false)
+        if (touchOriginal) GeoMetadata.write(orig, m.comoCapturada(), inc, p, normalizeOrientation = false)
         // Solo el estado del mapa y el sello usado: el resto pudo cambiar mientras se dibujaba (formulario del lote)
         val done = m
         edit(pid) { d ->
@@ -686,6 +687,67 @@ class GeoPhotoStore(private val context: Context) {
         job.start()
         return job
     }
+
+    // ------------------------------------------------------------------ fecha y hora (edición no destructiva)
+
+    /**
+     * «Editar fecha y hora» (una foto) o «Ajustar fecha y hora» (lote / selección) de [fids] con [ajuste], en la zona
+     * del dispositivo. La fecha elegida pasa a ser la de la foto: sello (foto.jpg se regenera desde original.jpg),
+     * EXIF DateTimeOriginal, periodo, orden, ZIP e índices; el inicio/fin de las incidencias que dependían de esas
+     * fotos se recalcula. La fecha de captura real queda guardada (XMP `fecha_captura_real`, manifiesto, ficha).
+     * original.jpg NO se toca (ni sus bytes ni su EXIF) y la hora GNSS tampoco cambia. Devuelve las fotos cambiadas.
+     */
+    suspend fun editDates(
+        pid: String, fids: List<String>, ajuste: AjusteFecha,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), nowMs: Long = System.currentTimeMillis(),
+    ): List<GeoPhotoMeta> = changeDates(pid, fids, zone) { FechaEdit.ajustar(it, ajuste, zone, nowMs) }
+
+    /** «Restaurar fecha original» de [fids]: vuelven a la fecha de captura real (deja de constar como editada). */
+    suspend fun restoreDates(pid: String, fids: List<String>): List<GeoPhotoMeta> =
+        changeDates(pid, fids, java.time.ZoneId.systemDefault()) { FechaEdit.restaurar(it) }
+
+    private suspend fun changeDates(pid: String, fids: List<String>, zone: java.time.ZoneId, f: (GeoPhotoMeta) -> GeoPhotoMeta): List<GeoPhotoMeta> {
+        awaitProcessing(fids)
+        val ids = fids.toSet()
+        var changed: List<String> = emptyList()
+        var incTouched: Set<String> = emptySet()
+        edit(pid) { db ->
+            val fotos = db.fotos.map { if (it.id in ids) f(it) else it }
+            changed = fotos.filterIndexed { i, m -> m != db.fotos[i] }.map { it.id }
+            if (changed.isEmpty()) return@edit db
+            val incs = FechaEdit.recalcularIncidencias(db.incidencias, db.fotos, fotos)
+            incTouched = incs.filterIndexed { i, x -> x != db.incidencias[i] }.map { it.id }.toSet()
+            val nuevas = fotos.filter { it.id in changed }.map { it.captureTimeMs }
+            db.copy(
+                proyecto = db.proyecto.copy(periodos = FechaEdit.periodosCon(db.proyecto, nuevas, zone) { monthName(it) }),
+                fotos = fotos,
+                incidencias = incs,
+            )
+        }
+        if (changed.isEmpty()) return emptyList()
+        _processing.update { it + changed }
+        try {
+            for (fid in changed) {
+                // sello con la fecha nueva, desde el original (que no se toca); sin original, solo los metadatos
+                val ok = runCatching { restamp(pid, fid, touchOriginal = false) }.getOrNull() != null
+                if (!ok) runCatching { rewriteStampedMetadata(pid, fid) }
+                if (jobs[fid] == null) _processing.update { it - fid }
+            }
+        } finally {
+            _processing.update { s -> s - changed.filter { jobs[it] == null }.toSet() }
+        }
+        // las demás fotos de las incidencias cuyo inicio/fin cambió citan esas fechas en sus metadatos
+        db(pid)?.fotos?.filter { it.incidenciaId in incTouched && it.id !in changed }?.forEach { runCatching { rewriteMetadata(pid, it.id) } }
+        return changed.mapNotNull { photo(pid, it) }
+    }
+
+    /** Solo EXIF + XMP de la copia con sello (el original no se toca). */
+    private suspend fun rewriteStampedMetadata(pid: String, fid: String) = fileMutex.withLock { withContext(Dispatchers.IO) {
+        val db = db(pid) ?: return@withContext
+        val m = db.fotos.firstOrNull { it.id == fid } ?: return@withContext
+        val st = stampedFile(m)
+        if (st.isFile) GeoMetadata.write(st, m, db.incidencias.firstOrNull { it.id == m.incidenciaId }, db.proyecto, cameraSource = originalFile(m).takeIf { it.isFile })
+    } }
 
     /** Progreso de «Volver a estampar» (null = nada en curso ni por mostrar). */
     data class RestampProgress(val pid: String, val done: Int, val total: Int, val failed: Int = 0) {
@@ -852,10 +914,24 @@ class GeoPhotoStore(private val context: Context) {
     fun compressForExport(m: GeoPhotoMeta, stamped: Boolean, src: File, dst: File, modo: CompresionExport): FotoComprimida {
         val cropped = m.recorte?.isFull == false
         val srcIsFinal = stamped || !cropped
-        if (!modo.comprime && srcIsFinal) return FotoComprimida.copia(src)
+        if (!modo.comprime && srcIsFinal) return copiaParaExportar(m, stamped, src, dst)
         val r = panelPhoto(m, stamped, modo, dst)
-        if (srcIsFinal && dst.length() >= src.length()) return FotoComprimida.copia(src)
+        if (srcIsFinal && dst.length() >= src.length()) return copiaParaExportar(m, stamped, src, dst)
         return r.copy(bytesOriginal = src.length(), bytesExportado = dst.length())
+    }
+
+    /**
+     * El archivo de la app tal cual. Excepción: el original de una foto con la FECHA EDITADA (sin sello) sale con los
+     * mismos píxeles (bytes de imagen sin recodificar) pero con los metadatos de la foto (fecha elegida en el EXIF,
+     * fecha real en el XMP), en [dst]; el original de la app no se toca.
+     */
+    private fun copiaParaExportar(m: GeoPhotoMeta, stamped: Boolean, src: File, dst: File): FotoComprimida {
+        val db = db(m.proyectoId)
+        val cur = db?.fotos?.firstOrNull { it.id == m.id } ?: m
+        if (stamped || !cur.fechaEditada) return FotoComprimida.copia(src)
+        src.copyTo(dst, overwrite = true)
+        GeoMetadata.write(dst, cur, db?.incidencias?.firstOrNull { it.id == cur.incidenciaId }, db?.proyecto, normalizeOrientation = false)
+        return FotoComprimida(src.length(), dst.length(), procesada = true)
     }
 
     /**

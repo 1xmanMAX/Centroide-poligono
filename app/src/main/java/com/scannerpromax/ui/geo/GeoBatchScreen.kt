@@ -180,7 +180,21 @@ internal fun GeoBatchScreen(
     val sugerencias = remember(p.descripcionesFrecuentes, db.fotos) { descripcionSugerencias(p.descripcionesFrecuentes, db.fotos) }
     var busy by remember { mutableStateOf(false) }
     var cropping by remember { mutableStateOf<GeoPhotoMeta?>(null) }
+    var adjustingDate by remember { mutableStateOf(false) }
     BackHandler(enabled = busy) { }
+
+    /** «Ajustar fecha y hora» del lote (o restaurar): el sello de cada foto se regenera desde su original. */
+    fun changeDates(restore: Boolean, ajuste: com.scannerpromax.geo.AjusteFecha?) {
+        adjustingDate = false
+        val ids = fotos.map { it.id }
+        busy = true
+        scope.launch {
+            runCatching { if (restore) store.restoreDates(pid, ids) else store.editDates(pid, ids, ajuste!!) }
+                .onSuccess { toast(ctx, if (restore) "Fecha original restaurada en ${it.size} foto(s)" else "Fecha y hora ajustadas en ${it.size} foto(s)") }
+                .onFailure { toast(ctx, "Error: ${it.message}") }
+            busy = false
+        }
+    }
 
     fun save(then: () -> Unit) {
         if (busy || fotos.isEmpty()) return
@@ -227,6 +241,15 @@ internal fun GeoBatchScreen(
                 color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
+            if (fotos.isNotEmpty()) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val f0 = fotos.minByOrNull { it.captureTimeMs }!!
+                Text(
+                    fmtDateTime(f0.captureTimeMs, f0.timeZoneId) + if (fotos.any { it.fechaEditada }) " · fecha editada" else "",
+                    color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                )
+                TextButton(enabled = !busy, onClick = { adjustingDate = true }) { Text("Ajustar fecha y hora") }
+            }
         }
         batchFormItems(
             state = state,
@@ -253,6 +276,10 @@ internal fun GeoBatchScreen(
         }
     }
     cropping?.let { m -> CropDialog(store, m, onDismiss = { cropping = null }) }
+    if (adjustingDate) AjustarFechaDialog(
+        fotos, onDismiss = { adjustingDate = false },
+        onApply = { changeDates(false, it) }, onRestore = { changeDates(true, null) },
+    )
 }
 
 /** Contenido del formulario (sin almacén: se prueba también en el tema oscuro). [frecuentes] = sugerencias de un toque. */
