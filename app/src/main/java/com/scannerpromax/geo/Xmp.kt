@@ -94,7 +94,7 @@ object Xmp {
             append(el("geofoto:GnssTime", x.gnssTime))
             append(el("geofoto:Address", x.address))
             append(el("geofoto:MapState", x.mapState))
-            for ((k, v) in x.extra) if (k.matches(Regex("[A-Za-z][A-Za-z0-9]*")) && k !in KNOWN) append(el("geofoto:$k", v))
+            for ((k, v) in x.extra) if (k.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) && k !in KNOWN) append(el("geofoto:$k", v))
             append("  </rdf:Description>\n")
             append(" </rdf:RDF>\n")
             append("</x:xmpmeta>\n")
@@ -139,7 +139,7 @@ object Xmp {
             gnssTime = el("geofoto:GnssTime"),
             address = el("geofoto:Address"),
             mapState = el("geofoto:MapState"),
-            extra = Regex("<geofoto:([A-Za-z0-9]+)>(.*?)</geofoto:\\1>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
+            extra = Regex("<geofoto:([A-Za-z0-9_]+)>(.*?)</geofoto:\\1>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
                 .filter { it.groupValues[1] !in KNOWN }.associate { it.groupValues[1] to unesc(it.groupValues[2]) },
         )
     }

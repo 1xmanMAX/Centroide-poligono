@@ -258,9 +258,33 @@ data class GeoPhotoMeta(
     val recorteManual: Boolean = false,
     /** Foto final SIN sello (recortada, con metadatos) cuando hay [recorte]; sin recorte es el original. */
     val cleanFile: String = "recorte.jpg",
+    /**
+     * Fecha y hora EDITADAS por el usuario («Editar fecha y hora»): [captureTimeMs], [timeZoneId] y [tzOffsetMinutes]
+     * pasan a ser la fecha elegida (sello, EXIF DateTimeOriginal, periodo, orden, ZIP) y aquí se guarda la de captura
+     * REAL (hora del reloj del teléfono al tomarla) con su zona y desfase, y cuándo se editó. null = sin editar (fotos
+     * antiguas: db.json sin estos campos). El original y la hora GNSS nunca cambian.
+     */
+    val fechaRealMs: Long? = null,
+    val fechaRealZona: String? = null,
+    val fechaRealOffsetMin: Int? = null,
+    val fechaEditadaEnMs: Long? = null,
 ) {
-    /** Diferencia reloj del dispositivo − hora GNSS (ms); null sin hora GNSS. */
-    val clockDiffMs: Long? get() = gnssTimeMs?.let { captureTimeMs - it }
+    /** ¿La fecha y hora se editaron a mano? */
+    val fechaEditada: Boolean get() = fechaRealMs != null
+
+    /** Hora REAL de la toma (reloj del teléfono), aunque se haya editado la fecha. */
+    val capturaRealMs: Long get() = fechaRealMs ?: captureTimeMs
+    val capturaRealZona: String get() = fechaRealZona ?: timeZoneId
+    val capturaRealOffsetMin: Int get() = fechaRealOffsetMin ?: tzOffsetMinutes
+
+    /** La foto con la fecha con la que se TOMÓ (para los metadatos del original, que no se editan). */
+    fun comoCapturada(): GeoPhotoMeta = if (!fechaEditada) this else copy(
+        captureTimeMs = capturaRealMs, timeZoneId = capturaRealZona, tzOffsetMinutes = capturaRealOffsetMin,
+        fechaRealMs = null, fechaRealZona = null, fechaRealOffsetMin = null, fechaEditadaEnMs = null,
+    )
+
+    /** Diferencia reloj del dispositivo − hora GNSS (ms) en la toma REAL; null sin hora GNSS. */
+    val clockDiffMs: Long? get() = gnssTimeMs?.let { capturaRealMs - it }
     val codigo: String get() = "F%04d".format(numero)
 }
 

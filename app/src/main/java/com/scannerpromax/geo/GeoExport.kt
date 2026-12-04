@@ -93,7 +93,10 @@ object GeoExport {
         s.trim().replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "-").replace(Regex("\\s+"), " ").take(max).trim().trimEnd('.')
 
     fun photosIn(db: ProyectoDb, r: ExportRange, zone: ZoneId = ZoneId.systemDefault()): List<GeoPhotoMeta> =
-        db.fotos.filter { day(it.captureTimeMs, zone) in r.desdeDia..r.hastaDia }.sortedBy { it.numero }
+        db.fotos.filter { day(it.captureTimeMs, zone) in r.desdeDia..r.hastaDia }.sortedWith(CRONOLOGICO)
+
+    /** Orden cronológico de las fotos (fecha de la foto, editada o no; a igual hora, el N°). */
+    val CRONOLOGICO: Comparator<GeoPhotoMeta> = compareBy<GeoPhotoMeta> { it.captureTimeMs }.thenBy { it.numero }
 
     fun incidentsIn(db: ProyectoDb, r: ExportRange, zone: ZoneId = ZoneId.systemDefault()): List<Incidencia> =
         db.incidencias.filter { it.solapa(r.desdeDia, r.hastaDia, zone) }.sortedBy { it.numero }
@@ -219,7 +222,7 @@ object GeoExport {
             put("$rootName/indice.xlsx", Xlsx.build(listOf("Fotos" to fotosSheet, "Incidencias" to incSheet)))
             put("$rootName/puntos.kmz", kmz(kml(p, rows)))
             put("$rootName/manifiesto.json", GeoManifest.build(db, range, variant, rows, incs, nowMs, zone, compresion).toByteArray(Charsets.UTF_8))
-            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, range, variant, rows.size, incs.size, reduceForAi != null, nowMs, compresion, ResumenCompresion.of(rows)).toByteArray(Charsets.UTF_8))
+            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, range, variant, rows.size, incs.size, reduceForAi != null, nowMs, compresion, ResumenCompresion.of(rows), rows.map { it.meta }.filter { it.fechaEditada }).toByteArray(Charsets.UTF_8))
         }
         return rows
     }
@@ -233,8 +236,16 @@ object GeoExport {
     val INDEX_HEADER = listOf(
         "N°", "Archivo", "Fecha y hora", "Zona UTM", "Este (m)", "Norte (m)", "Latitud", "Longitud", "Altitud (m)",
         "Precisión (m)", "Partida", "Descripción partida", "Referencia", "Progresiva", "Descripción detallada",
-        "Incidencia", "Fase", "Etiquetas",
+        "Incidencia", "Fase", "Etiquetas", "Fecha de captura real (si se editó)",
     )
+
+    /** «dd/MM/yyyy HH:mm:ss UTC−05:00» de la captura REAL si la fecha de la foto se editó; null si no. */
+    internal fun fmtRealTime(m: GeoPhotoMeta): String? {
+        if (!m.fechaEditada) return null
+        val tz = TimeZone.getTimeZone(m.capturaRealZona)
+        return SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.US).apply { timeZone = tz }.format(Date(m.capturaRealMs)) +
+            " UTC" + GeoMetadata.offsetString(tz.getOffset(m.capturaRealMs) / 60_000)
+    }
 
     fun indexTable(rows: List<IndexRow>, p: Proyecto): List<List<Any?>> = listOf(INDEX_HEADER) + rows.map { r ->
         val m = r.meta
@@ -244,7 +255,7 @@ object GeoExport {
             u?.easting?.let { Math.round(it * 100) / 100.0 }, u?.northing?.let { Math.round(it * 100) / 100.0 },
             m.fix?.lat, m.fix?.lon, m.fix?.altitude?.let { Math.round(it * 10) / 10.0 }, m.fix?.accuracyM?.let { Math.round(it * 10) / 10.0 },
             m.partida, p.partida(m.partida)?.nombre, m.ref, m.progresiva, m.descripcion,
-            r.inc?.let { "${it.codigo} ${it.tipo.label}" }, m.fase?.label, m.etiquetas.joinToString(", "),
+            r.inc?.let { "${it.codigo} ${it.tipo.label}" }, m.fase?.label, m.etiquetas.joinToString(", "), fmtRealTime(m),
         )
     }
 
@@ -252,7 +263,7 @@ object GeoExport {
 
     fun incidentTable(incs: List<Incidencia>, fotos: List<GeoPhotoMeta>, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<List<Any?>> =
         listOf(INCIDENT_HEADER) + incs.map { i ->
-            val ph = fotos.filter { it.incidenciaId == i.id }.sortedBy { it.numero }
+            val ph = fotos.filter { it.incidenciaId == i.id }.sortedWith(CRONOLOGICO)
             listOf(
                 i.codigo, i.tipo.label, isoDay(i.inicioMs, zone), i.finMs?.let { isoDay(it, zone) }, i.dias(nowMs, zone),
                 if (i.abierta) "En curso" else "Cerrada", i.partidas.joinToString(", "), i.descripcion,

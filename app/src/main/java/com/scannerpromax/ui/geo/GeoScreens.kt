@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.scannerpromax.ui.geo
 
@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -212,7 +213,12 @@ internal fun GeoProjectScreen(
         (per == null || per.contiene(f.captureTimeMs)) &&
             (partida == null || (if (partida == "") f.partida.isNullOrBlank() else f.partida == partida)) &&
             (incid == null || f.incidenciaId == incid)
-    }.sortedByDescending { it.numero }
+    }.sortedWith(GeoExport.CRONOLOGICO.reversed()) // la más reciente primero (por la fecha de la foto, editada o no)
+    val ctx = LocalContext.current
+    // selección de varias fotos (mantener pulsada) para «Ajustar fecha y hora»
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var adjusting by remember { mutableStateOf(false) }
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     val open = db.incidencias.count { it.abierta }
     // la carpeta ya enciende la ubicación: al pulsar «Tomar foto» el GPS suele tener posición
     rememberGeoTracker()
@@ -224,6 +230,10 @@ internal fun GeoProjectScreen(
         onBack = onBack,
         actions = { TextButton(onClick = onEdit) { Text("Configurar") } },
         bottom = {
+            if (selected.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { adjusting = true }, modifier = Modifier.weight(1f)) { Text("Ajustar fecha y hora (${selected.size})") }
+                OutlinedButton(onClick = { selected = emptySet() }) { Text("Cancelar") }
+            } else
             // botón GRANDE: abre la cámara de ESTE proyecto al instante (sin preguntar nada)
             Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
                 androidx.compose.material3.Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(26.dp))
@@ -306,17 +316,44 @@ internal fun GeoProjectScreen(
             if (db.incidencias.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 db.incidencias.forEach { i -> FilterChip(incid == i.id, { incid = if (incid == i.id) null else i.id }, { Text("${i.codigo} ${i.tipo.label}") }) }
             }
-            SectionLabel("Todas las fotos · ${fotos.size}")
+            SectionLabel("Todas las fotos · ${fotos.size}" + if (selected.isNotEmpty()) " · ${selected.size} seleccionada(s)" else "")
+            if (fotos.size > 1 && selected.isEmpty()) Text(
+                "Mantén pulsada una foto para seleccionar varias (p. ej. para ajustar su fecha y hora).",
+                color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp),
+            )
         }
         if (fotos.isEmpty()) item { Centered { Text("Sin fotos con estos filtros.", color = MaterialTheme.ui.secondaryLabel) } }
         items(fotos.chunked(3), key = { row -> row.first().id }) { row ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { f -> PhotoTile(store, f, db.incidencias, Modifier.weight(1f)) { onPhoto(f.id) } }
+                row.forEach { f ->
+                    fun toggle() { selected = if (f.id in selected) selected - f.id else selected + f.id }
+                    PhotoTile(
+                        store, f, db.incidencias, Modifier.weight(1f), selected = f.id in selected,
+                        onLongClick = { toggle() },
+                    ) { if (selected.isNotEmpty()) toggle() else onPhoto(f.id) }
+                }
                 repeat(3 - row.size) { Box(Modifier.weight(1f)) }
             }
         }
     }
     if (exporting) ExportDialog(container, pid, initialPeriod = per?.id) { exporting = false }
+    if (adjusting) {
+        val sel = db.fotos.filter { it.id in selected }
+        fun run(restore: Boolean, ajuste: com.scannerpromax.geo.AjusteFecha?) {
+            adjusting = false
+            val ids = sel.map { it.id }
+            selected = emptySet()
+            // sigue aunque se salga de la pantalla (se regenera el sello de cada foto desde su original)
+            store.launchBackground {
+                val r = runCatching { if (restore) store.restoreDates(pid, ids) else store.editDates(pid, ids, ajuste!!) }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    r.onSuccess { toast(ctx, if (restore) "Fecha original restaurada en ${it.size} foto(s)" else "Fecha y hora ajustadas en ${it.size} foto(s)") }
+                        .onFailure { toast(ctx, "Error: ${it.message}") }
+                }
+            }
+        }
+        AjustarFechaDialog(sel, onDismiss = { adjusting = false }, onApply = { run(false, it) }, onRestore = { run(true, null) })
+    }
 }
 
 /** Lotes del proyecto (fotos tomadas seguidas hasta «Siguiente»), el más reciente primero. */
@@ -339,15 +376,29 @@ private fun QuickTile(text: String, icon: androidx.compose.ui.graphics.vector.Im
 }
 
 @Composable
-private fun PhotoTile(store: GeoPhotoStore, f: GeoPhotoMeta, incs: List<Incidencia>, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.ui.card).clickable(onClick = onClick)) {
+private fun PhotoTile(
+    store: GeoPhotoStore, f: GeoPhotoMeta, incs: List<Incidencia>, modifier: Modifier,
+    selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
+    val ui = MaterialTheme.ui
+    Column(
+        modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) ui.accent else ui.card)
+            .combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(if (selected) 3.dp else 0.dp),
+    ) {
         Box {
             FileImage(thumbFile(store, f), Modifier.fillMaxWidth().aspectRatio(1f))
             if (f.sinDatos) SinDatosBadge(modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+            if (selected) Text(
+                "✓", color = ui.onAccent, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(50)).background(ui.accent).padding(horizontal = 7.dp, vertical = 2.dp),
+            )
         }
         Column(Modifier.padding(6.dp)) {
             Text(f.codigo + (f.partida?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.ui.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(fmtDateTime(f.captureTimeMs, f.timeZoneId), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.secondaryLabel, maxLines = 1)
+            Text(
+                fmtDateTime(f.captureTimeMs, f.timeZoneId) + if (f.fechaEditada) " ·✎" else "",
+                style = MaterialTheme.typography.labelSmall, color = if (selected) ui.onAccent else ui.secondaryLabel, maxLines = 1,
+            )
             val inc = incs.firstOrNull { it.id == f.incidenciaId }
             if (inc != null) Text("${inc.codigo} ${f.fase?.label.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.orange, maxLines = 1)
             if (f.mapState == MapState.OFFLINE) Text("Mapa pendiente", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.secondaryLabel)
@@ -497,7 +548,20 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var cropping by remember { mutableStateOf(false) }
+    var editingDate by remember { mutableStateOf(false) }
     val processingSet by store.processing.collectAsState()
+    /** Cambia la fecha (o la restaura) y regenera el sello desde el original. */
+    fun changeDate(restore: Boolean, fecha: java.time.LocalDateTime? = null) {
+        busy = true
+        scope.launch {
+            runCatching {
+                if (restore) store.restoreDates(pid, listOf(fid))
+                else store.editDates(pid, listOf(fid), com.scannerpromax.geo.AjusteFecha.Fijar(fecha!!))
+            }.onSuccess { toast(ctx, if (restore) "Fecha original restaurada" else "Fecha y hora actualizadas (sello incluido)") }
+                .onFailure { toast(ctx, "Error: ${it.message}") }
+            busy = false
+        }
+    }
     val dirty = m.sinDatos || desc != m.descripcion || ref != m.ref || prog != m.progresiva || tags != m.etiquetas.joinToString(", ") ||
         partida != m.partida || incId != m.incidenciaId || fase != m.fase
     fun save(restamp: Boolean) {
@@ -574,6 +638,20 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
                     ).joinToString(" · "), color = MaterialTheme.ui.secondaryLabel)
                 }
                 Text("Fecha y hora: ${fmtDateTime(m.captureTimeMs, m.timeZoneId)} (${m.timeZoneId})")
+                if (m.fechaEditada) {
+                    // pequeño indicador: la fecha se editó (el sello no lo muestra; aquí y en los metadatos sí)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "fecha editada", color = MaterialTheme.ui.orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(MaterialTheme.ui.fill).padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Text(fechaRealTexto(m), color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = !busy, onClick = { editingDate = true }) { Text("Editar fecha y hora") }
+                    if (m.fechaEditada) TextButton(enabled = !busy, onClick = { changeDate(restore = true) }) { Text("Restaurar fecha original") }
+                }
                 m.clockDiffMs?.let { d -> if (kotlin.math.abs(d) > 30_000) Text("El reloj del teléfono difería ${d / 1000} s de la hora GPS", color = MaterialTheme.ui.orange) }
                 m.address?.let { Text(it) }
                 if (m.mapState == MapState.OFFLINE) Text("Se estampó sin conexión: «Guardar y re-estampar» con internet añade el mapa.", color = MaterialTheme.ui.secondaryLabel)
@@ -617,6 +695,7 @@ internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, o
         }
     }
     if (cropping) CropDialog(store, m, onDismiss = { cropping = false })
+    if (editingDate) EditarFechaDialog(m, onDismiss = { editingDate = false }) { fecha -> editingDate = false; changeDate(restore = false, fecha = fecha) }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("¿Eliminar ${m.codigo}?") },

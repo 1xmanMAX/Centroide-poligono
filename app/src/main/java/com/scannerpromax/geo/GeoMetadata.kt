@@ -18,6 +18,11 @@ import kotlin.math.roundToLong
 object GeoMetadata {
     const val SOFTWARE = "ESCANER PRO MAX - Foto GPS"
 
+    /** Claves `geofoto:` de una foto con la fecha editada: fecha de captura real, marca y cuándo se editó. */
+    const val XMP_FECHA_REAL = "fecha_captura_real"
+    const val XMP_FECHA_EDITADA = "fecha_editada"
+    const val XMP_FECHA_EDITADA_EN = "fecha_editada_en"
+
     /** Etiquetas de cámara que se copian del original al recodificar con el sello. */
     private val CAMERA_TAGS = listOf(
         ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_EXPOSURE_TIME,
@@ -85,6 +90,12 @@ object GeoMetadata {
         }
         put("Batch", meta.loteId)
         if (meta.sinDatos) put("PendingData", "true")
+        // fecha editada a mano: CaptureTime / EXIF / sello llevan la fecha elegida; aquí la de captura REAL (no se oculta)
+        if (meta.fechaEditada) {
+            put(XMP_FECHA_REAL, isoTime(meta.capturaRealMs, TimeZone.getTimeZone(meta.capturaRealZona)))
+            put(XMP_FECHA_EDITADA, "true")
+            put(XMP_FECHA_EDITADA_EN, meta.fechaEditadaEnMs?.let { isoTime(it, tz) })
+        }
         if (inc != null) {
             put("IncidentId", inc.codigo); put("IncidentType", inc.tipo.label)
             put("IncidentStart", isoDay(inc.inicioMs, tz)); put("IncidentEnd", inc.finMs?.let { isoDay(it, tz) } ?: "en curso")
@@ -182,13 +193,15 @@ object GeoMetadata {
         if (f != null) {
             exif.setLatLong(f.lat, f.lon)
             f.altitude?.let { exif.setAltitude(it) }
-            val gpsMs = f.fixTimeUtcMs.takeIf { it > 0 } ?: meta.captureTimeMs
+            // hora de los satélites (o, sin ella, la de la toma REAL): editar la fecha de la foto no la cambia
+            val gpsMs = f.fixTimeUtcMs.takeIf { it > 0 } ?: meta.capturaRealMs
             val utc = TimeZone.getTimeZone("UTC")
             exif.setAttribute(ExifInterface.TAG_GPS_DATESTAMP, SimpleDateFormat("yyyy:MM:dd", Locale.US).apply { timeZone = utc }.format(Date(gpsMs)))
             val c = java.util.Calendar.getInstance(utc).apply { timeInMillis = gpsMs }
+            // ExifInterface solo acepta «HH:mm:ss» (la forma racional «h/1,m/1,s/1000» se descartaba sin escribir nada)
             exif.setAttribute(
                 ExifInterface.TAG_GPS_TIMESTAMP,
-                "${c.get(java.util.Calendar.HOUR_OF_DAY)}/1,${c.get(java.util.Calendar.MINUTE)}/1,${c.get(java.util.Calendar.SECOND) * 1000 + c.get(java.util.Calendar.MILLISECOND)}/1000",
+                "%02d:%02d:%02d".format(Locale.US, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), c.get(java.util.Calendar.SECOND)),
             )
             exif.setAttribute(ExifInterface.TAG_GPS_MAP_DATUM, "WGS-84")
             exif.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, "ASCII\u0000\u0000\u0000" + (if (f.provider == "gps") "GPS" else f.provider.uppercase(Locale.US)))
