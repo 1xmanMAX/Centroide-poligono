@@ -504,3 +504,9 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
 
 - 2026-12-03: libre-geocompresion integrado; Libre 1.10.0 (versionCode 11) entregado. 788 tests, 11 omitidos, 0 fallos. Compresión HD como Telegram (2560 px q99) / Estándar (1280 px q80) / Original al exportar; almacenamiento no destructivo a calidad 100.
 
+
+
+## En curso (2026-12-04): Foto GPS — editar fecha y hora
+- Edición individual y en bloque (misma fecha / desplazar), con registro de la fecha real en XMP y manifiesto.
+- Agente en worktree, rama `libre-geofecha` (desde libre 845203d). Notas: /tmp/claude-0/bench/notes_geofecha.md.
+- Al terminar: merge en libre, versionCode 12 / 1.11.0, APK libre firmado.
