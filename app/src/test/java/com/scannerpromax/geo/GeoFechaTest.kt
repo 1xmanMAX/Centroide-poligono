@@ -231,6 +231,8 @@ class GeoFechaTest {
         val orig0 = sha(store.originalFile(m))
         val gpsStamp0 = exif(store.stampedFile(m), ExifInterface.TAG_GPS_TIMESTAMP)
         val gpsDate0 = exif(store.stampedFile(m), ExifInterface.TAG_GPS_DATESTAMP)
+        // hora de los satélites: 30/11 22:00:03.623 Lima = 01/12 03:00:03 UTC
+        assertEquals("03:00:03", gpsStamp0); assertEquals("2026:12:01", gpsDate0)
         store.editDates(pid, listOf(m.id), AjusteFecha.Fijar(LocalDateTime.of(2026, 11, 29, 7, 0)), lima, editadoEn)
         val e = store.photo(pid, m.id)!!
 
@@ -303,7 +305,7 @@ class GeoFechaTest {
         val g = File(ctx.cacheDir, "gps0.jpg").apply { writeBytes(File(ctx.cacheDir, "gps.jpg").readBytes()) }
         GeoMetadata.write(g, m)
         assertEquals("2026:12:01", exif(f, ExifInterface.TAG_GPS_DATESTAMP)) // 30/11 22:00 Lima = 01/12 03:00 UTC
-        assertTrue(exif(f, ExifInterface.TAG_GPS_TIMESTAMP)!!, exif(f, ExifInterface.TAG_GPS_TIMESTAMP)!!.startsWith("03:00"))
+        assertEquals("03:00:05", exif(f, ExifInterface.TAG_GPS_TIMESTAMP))
         assertEquals(exif(g, ExifInterface.TAG_GPS_TIMESTAMP), exif(f, ExifInterface.TAG_GPS_TIMESTAMP))
         assertEquals("2026:12:03 22:00:05", exif(f, ExifInterface.TAG_DATETIME_ORIGINAL))
     }

@@ -504,3 +504,31 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
 
 - 2026-12-03: libre-geocompresion integrado; Libre 1.10.0 (versionCode 11) entregado. 788 tests, 11 omitidos, 0 fallos. Compresión HD como Telegram (2560 px q99) / Estándar (1280 px q80) / Original al exportar; almacenamiento no destructivo a calidad 100.
 
+
+## En curso (2026-12-04): Foto GPS — editar la fecha y hora (petición: «Dame la posibilidad de editar la fecha y hora»)
+- Agente en worktree, rama `libre-geofecha` (desde libre 845203d), SUBIDA, SIN fusionar. Notas: /tmp/claude-0/bench/notes_geofecha.md.
+- Al fusionar: merge en libre (versionCode/gradle.properties NO tocados en la rama).
+- HECHO en la rama:
+  - **Modelo** (geo/GeoModels.kt): `captureTimeMs`/`timeZoneId`/`tzOffsetMinutes` = fecha EFECTIVA (la elegida); campos nuevos
+    `fechaRealMs`, `fechaRealZona`, `fechaRealOffsetMin`, `fechaEditadaEnMs` (null = sin editar; db.json antiguos cargan sin
+    migración). `capturaRealMs`, `comoCapturada()`; `clockDiffMs` usa la hora real.
+  - **Lógica pura** (geo/GeoFecha.kt): `AjusteFecha` (Fijar / MismaFecha / Desplazar ±d/h/min), `FechaEdit` (nueva hora en la
+    zona del dispositivo, conserva s/ms al fijar; volver a la real = restaurar; vista previa «antes → después»; inicio/fin de
+    incidencias que dependían de las fotos; añade el mes si el proyecto trabaja por meses y la fecha cae fuera).
+  - **Almacén**: `editDates` / `restoreDates`: regenera foto.jpg desde original.jpg (restamp sin tocar el original), recalcula
+    incidencias y periodos, reescribe metadatos de las demás fotos de la incidencia. Los metadatos del original se escriben siempre
+    con `comoCapturada()` (su EXIF conserva la fecha real). En el ZIP «Original» sin sello, una foto editada sale con los mismos
+    bytes de imagen y metadatos de la foto (fecha elegida + XMP con la real).
+  - **Transparencia**: EXIF DateTimeOriginal y sello = fecha elegida (sello sin marca); XMP `geofoto:fecha_captura_real`,
+    `geofoto:fecha_editada=true`, `geofoto:fecha_editada_en`; GPS timestamp = hora de los satélites (o la real). Manifiesto:
+    `fotos[].fecha_editada/fecha_captura_real/fecha_editada_en` + `fotos_con_fecha_editada[]`; LEEME_PARA_IA.md lista las
+    editadas; índice CSV/XLSX con columna «Fecha de captura real (si se editó)».
+  - **Orden cronológico**: galería, ZIP, manifiesto e incidencias por fecha de la foto (a igual hora, N°). Los N° no cambian.
+  - **UI**: ficha de la foto: «Editar fecha y hora» (DatePicker → TimePicker de Material3, vista previa), indicador «fecha
+    editada» con la fecha real, «Restaurar fecha original». Galería de la obra: mantener pulsada = seleccionar varias →
+    «Ajustar fecha y hora (n)». Datos del lote: «Ajustar fecha y hora». Diálogo en bloque: «Misma fecha» (conserva horas) o
+    «Desplazar» (+ adelantar / − atrasar días/horas/min), vista previa de la primera, restaurar (ui/geo/GeoFechaDialogs.kt).
+  - **Corrección**: el EXIF GPSTimeStamp NUNCA se escribía (ExifInterface solo acepta «HH:mm:ss»; la forma racional se descartaba).
+  - Tests: geo/GeoFechaTest (Robolectric): individual, bloque desplazar y misma fecha, orden y periodo, incidencias, metadatos
+    exportados (ZIP con/sin sello/para_ia, manifiesto, LEEME, CSV/XLSX, compartir), GPS timestamp, original intacto, restaurar,
+    db.json antiguo, lógica pura. Verificado: testDebugUnitTest assembleDebug → 797 tests, 11 omitidos, 0 fallos; APK debug compila.

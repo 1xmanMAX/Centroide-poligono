@@ -198,9 +198,10 @@ object GeoMetadata {
             val utc = TimeZone.getTimeZone("UTC")
             exif.setAttribute(ExifInterface.TAG_GPS_DATESTAMP, SimpleDateFormat("yyyy:MM:dd", Locale.US).apply { timeZone = utc }.format(Date(gpsMs)))
             val c = java.util.Calendar.getInstance(utc).apply { timeInMillis = gpsMs }
+            // ExifInterface solo acepta «HH:mm:ss» (la forma racional «h/1,m/1,s/1000» se descartaba sin escribir nada)
             exif.setAttribute(
                 ExifInterface.TAG_GPS_TIMESTAMP,
-                "${c.get(java.util.Calendar.HOUR_OF_DAY)}/1,${c.get(java.util.Calendar.MINUTE)}/1,${c.get(java.util.Calendar.SECOND) * 1000 + c.get(java.util.Calendar.MILLISECOND)}/1000",
+                "%02d:%02d:%02d".format(Locale.US, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), c.get(java.util.Calendar.SECOND)),
             )
             exif.setAttribute(ExifInterface.TAG_GPS_MAP_DATUM, "WGS-84")
             exif.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, "ASCII\u0000\u0000\u0000" + (if (f.provider == "gps") "GPS" else f.provider.uppercase(Locale.US)))
