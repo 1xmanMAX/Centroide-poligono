@@ -682,6 +682,23 @@ class GeoPhotoStore(private val context: Context) {
         return if (restampToo) restamp(pid, fid) else { rewriteMetadata(pid, fid); photo(pid, fid) }
     }
 
+    /**
+     * Edición desde el panel de detalles del visor: se guarda al momento en la BD y en el EXIF/XMP de la copia con
+     * sello (el sello no cambia). original.jpg NO se toca (byte a byte): el ZIP y «Compartir» llevan los datos en la
+     * copia exportada. Las etiquetas puestas quedan en la lista del proyecto.
+     */
+    suspend fun editPhoto(pid: String, fid: String, cambio: CambioFoto): GeoPhotoMeta? {
+        edit(pid) { db ->
+            val poner = (cambio as? CambioFoto.EtiquetasFoto)?.poner?.mapNotNull { Etiquetas.normalizar(it) }.orEmpty()
+            db.copy(
+                proyecto = if (poner.isEmpty()) db.proyecto else db.proyecto.copy(etiquetas = poner.fold(db.proyecto.etiquetas) { l, e -> Etiquetas.crear(l, e) }),
+                fotos = db.fotos.map { if (it.id == fid) cambio.aplicar(it) else it },
+            )
+        }
+        runCatching { rewriteStampedMetadata(pid, fid) }
+        return photo(pid, fid)
+    }
+
     /** Solo metadatos (sin volver a dibujar el sello): EXIF + XMP de las dos copias. */
     suspend fun rewriteMetadata(pid: String, fid: String) = fileMutex.withLock { withContext(Dispatchers.IO) {
         val db = db(pid) ?: return@withContext

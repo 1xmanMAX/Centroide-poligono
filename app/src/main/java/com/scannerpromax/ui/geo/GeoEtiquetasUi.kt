@@ -216,11 +216,11 @@ internal fun GeoEtiquetasScreen(container: AppContainer, pid: String, onBack: ()
                 EtiquetaFila(
                     e, store.etiquetaUsage(pid, e.nombre),
                     acciones = listOfNotNull(
-                        ("▲" to { scope.launch { store.moveEtiqueta(pid, e.nombre, -1) } }).takeIf { i > 0 },
-                        ("▼" to { scope.launch { store.moveEtiqueta(pid, e.nombre, 1) } }).takeIf { i < activas.size - 1 },
-                        "Renombrar" to { renombrando = e.nombre },
-                        "Archivar" to { scope.launch { store.archiveEtiqueta(pid, e.nombre, true) } },
-                        "Eliminar" to { borrando = e.nombre },
+                        accion("▲") { scope.launch { store.moveEtiqueta(pid, e.nombre, -1) } }.takeIf { i > 0 },
+                        accion("▼") { scope.launch { store.moveEtiqueta(pid, e.nombre, 1) } }.takeIf { i < activas.size - 1 },
+                        accion("Renombrar") { renombrando = e.nombre },
+                        accion("Archivar") { scope.launch { store.archiveEtiqueta(pid, e.nombre, true) } },
+                        accion("Eliminar") { borrando = e.nombre },
                     ),
                 )
             }
@@ -231,9 +231,9 @@ internal fun GeoEtiquetasScreen(container: AppContainer, pid: String, onBack: ()
                 EtiquetaFila(
                     e, store.etiquetaUsage(pid, e.nombre),
                     acciones = listOf(
-                        "Desarchivar" to { scope.launch { store.archiveEtiqueta(pid, e.nombre, false) } },
-                        "Renombrar" to { renombrando = e.nombre },
-                        "Eliminar" to { borrando = e.nombre },
+                        accion("Desarchivar") { scope.launch { store.archiveEtiqueta(pid, e.nombre, false) } },
+                        accion("Renombrar") { renombrando = e.nombre },
+                        accion("Eliminar") { borrando = e.nombre },
                     ),
                 )
             }
@@ -269,6 +269,8 @@ internal fun GeoEtiquetasScreen(container: AppContainer, pid: String, onBack: ()
         )
     }
 }
+
+private fun accion(t: String, f: () -> Unit): Pair<String, () -> Unit> = t to f
 
 @Composable
 private fun EtiquetaFila(e: Etiqueta, fotos: Int, acciones: List<Pair<String, () -> Unit>>) {
