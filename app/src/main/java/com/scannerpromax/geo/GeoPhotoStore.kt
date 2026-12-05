@@ -368,6 +368,91 @@ class GeoPhotoStore(private val context: Context) {
         for (fid in affected) runCatching { rewriteMetadata(pid, fid) }
     }
 
+    // ------------------------------------------------------------------ etiquetas
+
+    /** N° de fotos con la etiqueta. */
+    fun etiquetaUsage(pid: String, nombre: String): Int = db(pid)?.fotos?.count { Etiquetas.tiene(it.etiquetas, nombre) } ?: 0
+
+    /** Crea una etiqueta de una palabra (normalizada); si ya existe archivada, error que lo explica. */
+    suspend fun createEtiqueta(pid: String, raw: String): Etiquetas.Validacion {
+        val cur = db(pid) ?: return Etiquetas.Validacion.Error("Proyecto inexistente")
+        val v = Etiquetas.validar(raw, cur.proyecto.etiquetas)
+        if (v is Etiquetas.Validacion.Ok) updateProject(pid) { it.copy(etiquetas = Etiquetas.crear(it.etiquetas, v.nombre)) }
+        return v
+    }
+
+    /** Renombra la etiqueta en el proyecto y en TODAS sus fotos (con sus metadatos EXIF/XMP). */
+    suspend fun renameEtiqueta(pid: String, viejo: String, raw: String): Etiquetas.Validacion {
+        val cur = db(pid) ?: return Etiquetas.Validacion.Error("Proyecto inexistente")
+        val v = Etiquetas.validar(raw, cur.proyecto.etiquetas, excepto = viejo)
+        if (v !is Etiquetas.Validacion.Ok) return v
+        var affected: List<String> = emptyList()
+        edit(pid) { db ->
+            affected = db.fotos.filter { Etiquetas.tiene(it.etiquetas, viejo) }.map { it.id }
+            db.copy(
+                proyecto = db.proyecto.copy(
+                    etiquetas = Etiquetas.renombrar(db.proyecto.etiquetas, viejo, v.nombre),
+                    ultimaEtiqueta = db.proyecto.ultimaEtiqueta?.let { if (Etiquetas.clave(it) == Etiquetas.clave(viejo)) v.nombre else it },
+                ),
+                fotos = db.fotos.map { if (it.id in affected) it.copy(etiquetas = Etiquetas.renombrarEnFoto(it.etiquetas, viejo, v.nombre)) else it },
+            )
+        }
+        for (fid in affected) runCatching { rewriteMetadata(pid, fid) }
+        return v
+    }
+
+    /** Archivar: sale de las pestañas y de los chips para elegir; sus fotos la conservan (y siguen en «Todo»). */
+    suspend fun archiveEtiqueta(pid: String, nombre: String, archivada: Boolean) =
+        updateProject(pid) { it.copy(etiquetas = Etiquetas.archivar(it.etiquetas, nombre, archivada)) }
+
+    suspend fun moveEtiqueta(pid: String, nombre: String, delta: Int) =
+        updateProject(pid) { it.copy(etiquetas = Etiquetas.mover(it.etiquetas, nombre, delta)) }
+
+    /** Elimina la etiqueta del proyecto y la quita de sus fotos (con sus metadatos). */
+    suspend fun deleteEtiqueta(pid: String, nombre: String) {
+        var affected: List<String> = emptyList()
+        edit(pid) { db ->
+            affected = db.fotos.filter { Etiquetas.tiene(it.etiquetas, nombre) }.map { it.id }
+            db.copy(
+                proyecto = db.proyecto.copy(
+                    etiquetas = Etiquetas.eliminar(db.proyecto.etiquetas, nombre),
+                    ultimaEtiqueta = db.proyecto.ultimaEtiqueta?.takeIf { Etiquetas.clave(it) != Etiquetas.clave(nombre) },
+                ),
+                fotos = db.fotos.map { if (it.id in affected) it.copy(etiquetas = Etiquetas.quitarDeFoto(it.etiquetas, nombre)) else it },
+            )
+        }
+        for (fid in affected) runCatching { rewriteMetadata(pid, fid) }
+    }
+
+    /**
+     * Pone [poner] y quita [quitar] en las fotos [fids] («Etiquetar (n)» de la galería, ficha de la foto). Las que se
+     * ponen quedan en la lista del proyecto. Devuelve cuántas fotos cambiaron.
+     */
+    suspend fun tagPhotos(pid: String, fids: Collection<String>, poner: List<String>, quitar: List<String> = emptyList()): Int {
+        val ponerN = poner.mapNotNull { Etiquetas.normalizar(it) }
+        var changed: List<String> = emptyList()
+        edit(pid) { db ->
+            val nuevas = db.fotos.associate { f ->
+                f.id to if (f.id in fids) Etiquetas.cambiarEnFoto(f.etiquetas, ponerN, quitar) else f.etiquetas
+            }
+            changed = db.fotos.filter { it.id in fids && nuevas[it.id] != it.etiquetas }.map { it.id }
+            db.copy(
+                proyecto = db.proyecto.copy(etiquetas = ponerN.fold(db.proyecto.etiquetas) { l, e -> Etiquetas.crear(l, e) }),
+                fotos = db.fotos.map { if (it.id in changed) it.copy(etiquetas = nuevas.getValue(it.id)) else it },
+            )
+        }
+        for (fid in changed) runCatching { rewriteMetadata(pid, fid) }
+        return changed.size
+    }
+
+    /** «Crear etiquetas desde partidas»: una por partida (su nombre en una palabra). Devuelve cuántas se crearon. */
+    suspend fun createEtiquetasDesdePartidas(pid: String): Int {
+        val cur = db(pid) ?: return 0
+        val nuevas = Etiquetas.desdePartidas(cur.proyecto.partidas, cur.proyecto.etiquetas)
+        if (nuevas.isNotEmpty()) updateProject(pid) { p -> p.copy(etiquetas = nuevas.fold(p.etiquetas) { l, e -> Etiquetas.crear(l, e) }) }
+        return nuevas.size
+    }
+
     // ------------------------------------------------------------------ periodos
 
     /** Crea o cambia un periodo (por id). Falso si falta el nombre o las fechas están al revés. */
@@ -569,7 +654,12 @@ class GeoPhotoStore(private val context: Context) {
         val lotes = fotos.mapNotNull { it.loteId }.toSet()
         edit(pid) { db ->
             db.copy(
-                proyecto = db.proyecto.copy(ultimaPartida = data.partida?.takeIf { it.isNotBlank() } ?: db.proyecto.ultimaPartida),
+                proyecto = db.proyecto.copy(
+                    ultimaPartida = data.partida?.takeIf { it.isNotBlank() } ?: db.proyecto.ultimaPartida,
+                    // las etiquetas elegidas quedan en la lista del proyecto; la primera se preselecciona en el siguiente lote
+                    etiquetas = data.etiquetas.fold(db.proyecto.etiquetas) { l, e -> Etiquetas.crear(l, e) },
+                    ultimaEtiqueta = data.etiquetas.map { it.trim() }.firstOrNull { it.isNotEmpty() },
+                ),
                 fotos = db.fotos.map { f ->
                     if (f.id !in fids) f else f.copy(
                         partida = data.partida?.takeIf { it.isNotBlank() }, ref = data.ref.trim(), descripcion = data.descripcion.trim(),

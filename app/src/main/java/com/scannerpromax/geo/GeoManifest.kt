@@ -79,6 +79,15 @@ object GeoManifest {
             put("partidas", buildJsonArray {
                 p.partidas.forEach { pa -> add(buildJsonObject { put("codigo", s(pa.codigo)); put("nombre", s(pa.nombre)) }) }
             })
+            // etiquetas de una palabra del proyecto (pestañas de la galería); cada foto lleva las suyas en fotos[].etiquetas
+            put("etiquetas", buildJsonArray {
+                p.etiquetas.forEach { e ->
+                    add(buildJsonObject {
+                        put("nombre", s(e.nombre)); put("archivada", JsonPrimitive(e.archivada))
+                        put("fotos", JsonPrimitive(rows.count { Etiquetas.tiene(it.meta.etiquetas, e.nombre) }))
+                    })
+                }
+            })
             put("incidencias", buildJsonArray {
                 incs.forEach { i ->
                     add(buildJsonObject {
@@ -230,6 +239,7 @@ Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
 
 - `proyecto`: obra, entidad, contratista, supervision, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
 - `partidas[]`: codigo, nombre.
+- `etiquetas[]`: etiquetas de una palabra de la obra (p. ej. MovTierras, Nivelación): nombre, archivada, fotos (cuántas fotos exportadas la llevan). Cada foto trae las suyas en `fotos[].etiquetas`; sirven para agrupar las fotos por frente o actividad.
 - `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
 - `fotos_con_fecha_editada[]`: id, codigo, fecha_hora (elegida) y fecha_captura_real de cada foto con la fecha editada.
 - `compresion`: modo (hd, estandar, original), lado_largo_max_px, calidad_jpeg, bytes_original_total, bytes_exportado_total, ahorro_pct.

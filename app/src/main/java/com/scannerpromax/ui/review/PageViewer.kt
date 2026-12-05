@@ -31,6 +31,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -157,12 +163,33 @@ internal class ZoomState(val maxScale: Float = 5f) {
     }
 }
 
-/** Gestos de zoom: pellizco (hasta [ZoomState.maxScale]), arrastre y doble toque. [onTap] = toque simple (opcional). */
-internal fun Modifier.zoomGestures(state: ZoomState, onTap: ((Offset) -> Unit)? = null): Modifier = this
+/**
+ * Gestos de zoom: pellizco (hasta [ZoomState.maxScale]), arrastre y doble toque. [onTap] = toque simple (opcional).
+ * [cedeUnDedo] = sin zoom, el arrastre con UN dedo no se consume (lo usan el paginador horizontal o el panel que se
+ * desliza hacia arriba, p. ej. el visor de Foto GPS); con zoom o con dos dedos, sí.
+ */
+internal fun Modifier.zoomGestures(state: ZoomState, onTap: ((Offset) -> Unit)? = null, cedeUnDedo: Boolean = false): Modifier = this
     .onSizeChanged { state.viewport = it; state.clamp() }
     .pointerInput(state, onTap != null) { detectTapGestures(onDoubleTap = { state.toggle(it) }, onTap = onTap) }
-    .pointerInput(state) {
-        detectTransformGestures { centroid, pan, zoom, _ -> state.transform(centroid, pan, zoom) }
+    .pointerInput(state, cedeUnDedo) {
+        if (!cedeUnDedo) detectTransformGestures { centroid, pan, zoom, _ -> state.transform(centroid, pan, zoom) }
+        else awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            while (true) {
+                val ev = awaitPointerEvent()
+                if (ev.changes.none { it.pressed }) break
+                val dedos = ev.changes.count { it.pressed }
+                if (dedos >= 2 || state.zoomed) {
+                    if (ev.changes.any { it.isConsumed }) continue
+                    val z = ev.calculateZoom()
+                    val pan = ev.calculatePan()
+                    if (z != 1f || pan != Offset.Zero) {
+                        state.transform(ev.calculateCentroid(useCurrent = true), pan, z)
+                        ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                    }
+                }
+            }
+        }
     }
 
 /**
@@ -525,8 +552,14 @@ internal fun ZoomableFileImage(
     onCopy: (String) -> Unit = {},
     onShare: (String) -> Unit = {},
     onLongPressWithoutText: () -> Unit = {},
+    /** Estado de zoom externo (el visor de Foto GPS lo lee para bloquear el paso de página mientras hay zoom). */
+    state: ZoomState? = null,
+    onTap: ((Offset) -> Unit)? = null,
+    cedeUnDedo: Boolean = false,
+    progressColor: Color = Color.White,
 ) {
-    val zoom = remember(file) { ZoomState(maxScale = 5f) }
+    val own = remember(file) { ZoomState(maxScale = 5f) }
+    val zoom = state ?: own
     BoxWithConstraints(modifier.clip(RoundedCornerShape(0.dp))) {
         val density = LocalDensity.current
         val vw = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -544,7 +577,7 @@ internal fun ZoomableFileImage(
 
         val b = base
         if (b == null) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = progressColor)
             return@BoxWithConstraints
         }
         val fit = min(vw.toFloat() / b.fullW, vh.toFloat() / b.fullH)
@@ -608,7 +641,7 @@ internal fun ZoomableFileImage(
             }
         }
         val haptics = LocalHapticFeedback.current
-        val gestures = if (live == null) Modifier.zoomGestures(zoom) else Modifier
+        val gestures = if (live == null) Modifier.zoomGestures(zoom, onTap, cedeUnDedo) else Modifier
             .zoomGestures(zoom, onTap = { live.range = null })
             .liveTextGestures(
                 live,
