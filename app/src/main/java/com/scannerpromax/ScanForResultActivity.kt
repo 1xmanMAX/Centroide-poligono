@@ -92,7 +92,7 @@ class ScanForResultActivity : ComponentActivity() {
                 val r = ScanRequestParser.parse(facts, s.attachAnyFormat, packageName, reviewSetting = s.attachReview)
                 // EDIT: el documento tiene que seguir en la biblioteca.
                 val editId = (r as? ParseResult.Ok)?.request?.takeIf { it.source == RequestSource.EDIT }?.documentId
-                value = if (editId != null && runCatching { container.documents.get(editId) }.getOrNull() == null) {
+                value = if (editId != null && runCatching { container.documents.getForIntegration(editId) }.getOrNull() == null) {
                     ParseResult.Rejected(
                         ScanContract.ERROR_DOCUMENT_NOT_FOUND,
                         "Este escaneo ya no está en Escáner Pro Max (se borró o se reinstaló la app). Escanéalo de nuevo.",
@@ -155,7 +155,7 @@ class ScanForResultActivity : ComponentActivity() {
         val app = application as ScannerApp
         val container = app.container
         val settings = runCatching { container.settings.settings.first() }.getOrDefault(AppSettings())
-        val doc = container.documents.get(docId) ?: throw IllegalStateException("El escaneo ya no existe")
+        val doc = container.documents.getForIntegration(docId) ?: throw IllegalStateException("El escaneo ya no existe")
         val pageCount = pageIds?.count { id -> doc.pages.any { it.id == id } } ?: doc.pages.size
         if (pageCount == 0) throw IllegalStateException("No hay páginas")
         val plan = DeliveryPlanner.plan(request, pageCount, singleImagePage)

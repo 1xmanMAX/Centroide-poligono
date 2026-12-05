@@ -61,6 +61,8 @@ class ScannerApp : Application(), ImageLoaderFactory {
             // Prioridad alta: el usuario está mirando el splash.
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_FOREGROUND) }
             val c = container
+            // Bóveda: temporales descifrados (ver/compartir) y restos de un «Sacar» interrumpido se borran al iniciar.
+            runCatching { c.vault.startupCleanup() }.onFailure { Log.w(TAG, "Bóveda: limpieza", it) }
             // PdfBox solo hace falta al exportar: fuera del camino del splash, en un hilo de baja prioridad.
             Thread({
                 runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }

@@ -104,6 +104,13 @@ class DocumentRepository(
 
     private val docs = LinkedHashMap<String, Document>()   // protegido por writeMutex
     private val _documents = MutableStateFlow<List<Document>>(emptyList())
+    /** Lista visible (Inicio, búsqueda, selectores): sin los documentos que van camino de la Bóveda. */
+    private val _listed = MutableStateFlow<List<Document>>(emptyList())
+    /**
+     * Documentos escaneados DENTRO de la Bóveda que aún no se cifraron (marca [VAULT_PENDING] en su carpeta). Nunca
+     * salen en [listed] ni en la integración con otras apps; la Bóveda los cifra y los borra al desbloquearse.
+     */
+    private val vaultPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val loaded = CompletableDeferred<Unit>()
     private val writeMutex = Mutex()
 
@@ -194,7 +201,11 @@ class DocumentRepository(
         }
     }
 
+    /** TODOS los documentos (incluidos los pendientes de la Bóveda): para buscar por id. Para listas, [listed]. */
     val documents: StateFlow<List<Document>> get() = _documents.asStateFlow()
+
+    /** Documentos que se muestran en listas, búsqueda y selectores (nunca los de la Bóveda). */
+    val listed: StateFlow<List<Document>> get() = _listed.asStateFlow()
 
     /**
      * Pausa el OCR de fondo mientras haya una pantalla sensible abierta (cámara: vista previa, análisis y ráfagas;
@@ -226,7 +237,25 @@ class DocumentRepository(
         return writeMutex.withLock { docs[docId] }
     }
 
-    suspend fun create(mode: ScanMode, title: String? = null): Document {
+    suspend fun create(mode: ScanMode, title: String? = null): Document = create(mode, title, forVault = false)
+
+    /**
+     * Documento nuevo para «Escanear» dentro de la Bóveda: oculto desde el primer momento (no sale en Inicio, búsqueda,
+     * selectores ni integración); la Bóveda lo cifra y lo borra de forma segura en cuanto se guarda.
+     */
+    suspend fun createForVault(mode: ScanMode, title: String? = null): Document = create(mode, title, forVault = true)
+
+    fun isVaultPending(docId: String): Boolean = docId in vaultPending
+
+    /**
+     * Documento para la integración con otras apps (PinDesk, «Adjuntar», ACTION_EDIT): null si no existe o va camino de
+     * la Bóveda. Los documentos ya cifrados no están en el repositorio, así que tampoco salen.
+     */
+    suspend fun getForIntegration(docId: String): Document? = if (docId in vaultPending) null else get(docId)
+
+    fun vaultPendingIds(): Set<String> = vaultPending.toSet()
+
+    private suspend fun create(mode: ScanMode, title: String?, forVault: Boolean): Document {
         loaded.await()
         val now = System.currentTimeMillis()
         val doc = Document(
@@ -239,7 +268,9 @@ class DocumentRepository(
         withContext(Dispatchers.IO) {
             val dir = docDir(doc.id)
             SUBDIRS.forEach { File(dir, it).mkdirs() }
+            if (forVault) File(dir, VAULT_PENDING).writeText("1")
         }
+        if (forVault) vaultPending += doc.id
         writeMutex.withLock {
             withContext(Dispatchers.IO) { writeDocJson(doc) }
             docs[doc.id] = doc
@@ -253,7 +284,8 @@ class DocumentRepository(
         mutate(docId) { it.copy(title = clean) }
     }
 
-    suspend fun delete(docId: String) {
+    /** Borra el documento. [secure] = sobrescribe antes cada archivo (al moverlo a la Bóveda). */
+    suspend fun delete(docId: String, secure: Boolean = false) {
         loaded.await()
         deletedIds += docId
         writeMutex.withLock {
@@ -262,9 +294,57 @@ class DocumentRepository(
         }
         pendingWrites.remove(docId)?.cancel()
         fileLock(docId).withLock {
-            withContext(Dispatchers.IO) { docDir(docId).deleteRecursively() }
+            withContext(Dispatchers.IO) {
+                if (secure) com.scannerpromax.vault.SecureDelete.wipeTree(docDir(docId)) else docDir(docId).deleteRecursively()
+            }
         }
         lastWritten.remove(docId)
+        vaultPending -= docId
+    }
+
+    /**
+     * Deja el documento listo para cifrarlo en la Bóveda: procesados y miniaturas de todas las páginas al día y doc.json
+     * escrito en disco. Devuelve el documento actualizado.
+     */
+    suspend fun prepareForVault(docId: String): Document {
+        val doc = get(docId) ?: throw IOException("Documento no encontrado")
+        doc.pages.forEach { processedFile(docId, it) }
+        pendingWrites.remove(docId)?.cancel()
+        fileLock(docId).withLock {
+            val snap = writeMutex.withLock { docs[docId] } ?: throw IOException("Documento no encontrado")
+            withContext(Dispatchers.IO) { writeDocJson(snap, sync = true) }
+            lastWritten[docId] = snap
+        }
+        return get(docId) ?: throw IOException("Documento no encontrado")
+    }
+
+    /**
+     * «Sacar de la Bóveda»: adopta la carpeta descifrada [staging] (con su doc.json) como documento normal. Conserva
+     * el id si está libre; si no, le da uno nuevo. Devuelve el documento.
+     */
+    suspend fun adoptFromVault(staging: File): Document {
+        loaded.await()
+        return writeMutex.withLock {
+            withContext(Dispatchers.IO) {
+                File(staging, VAULT_PENDING).delete()
+                val parsed = json.decodeFromString(Document.serializer(), File(staging, DOC_JSON).readText())
+                val id = if (docs.containsKey(parsed.id) || docDir(parsed.id).exists()) newId() else parsed.id
+                val dir = docDir(id)
+                root.mkdirs()
+                if (!staging.renameTo(dir)) {
+                    staging.copyRecursively(dir, overwrite = true)
+                    com.scannerpromax.vault.SecureDelete.wipeTree(staging)
+                }
+                SUBDIRS.forEach { File(dir, it).mkdirs() }
+                if (id != parsed.id) writeAtomic(File(dir, DOC_JSON), json.encodeToString(Document.serializer(), parsed.copy(id = id)))
+                val doc = readDoc(dir)?.copy(id = id) ?: throw IOException("El documento recuperado no es válido")
+                deletedIds -= id
+                docs[id] = doc
+                lastWritten.remove(id)
+                publish()
+                doc
+            }
+        }
     }
 
     suspend fun duplicate(docId: String): Document {
@@ -1765,7 +1845,9 @@ class DocumentRepository(
     }
 
     private fun publish() {
-        _documents.value = docs.values.sortedByDescending { it.updatedAt }
+        val all = docs.values.sortedByDescending { it.updatedAt }
+        _documents.value = all
+        _listed.value = if (vaultPending.isEmpty()) all else all.filter { it.id !in vaultPending }
     }
 
     private fun writeDocJson(doc: Document, sync: Boolean = true) {
@@ -1797,6 +1879,7 @@ class DocumentRepository(
             root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
                 // Temporales '.*.tmp' de escrituras interrumpidas (doc.json.tmp no empieza por '.', se conserva).
                 SUBDIRS.forEach { BitmapIO.cleanupTempFiles(File(dir, it)) }
+                if (File(dir, VAULT_PENDING).exists()) vaultPending += dir.name
                 readDoc(dir) ?: run {
                     // Carpeta huérfana (documento borrado mientras se procesaba una página): sin doc.json no se
                     // puede recuperar nada. Nada puede crear documentos antes de terminar la carga, así que es seguro.
@@ -2243,6 +2326,8 @@ class DocumentRepository(
         private const val TAG = "DocumentRepository"
         const val DOCUMENTS_DIR = "documents"
         private const val DOC_JSON = "doc.json"
+        /** Marca de «documento escaneado dentro de la Bóveda, pendiente de cifrar» (ver [createForVault]). */
+        const val VAULT_PENDING = ".vault_pending"
         private const val DOC_JSON_TMP = "doc.json.tmp"
         private const val ORIGINAL_DIR = "original"
         private const val PROCESSED_DIR = "processed"

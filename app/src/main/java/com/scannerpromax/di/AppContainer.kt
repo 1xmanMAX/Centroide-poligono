@@ -157,6 +157,11 @@ class AppContainer(context: Context) {
 
     val imageExporter: ImageExporter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { ImageExporter(appContext) }
 
+    /** Bóveda (documentos esenciales cifrados con huella/PIN). Barata de crear: no toca el Keystore hasta usarla. */
+    val vault: com.scannerpromax.vault.VaultManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        com.scannerpromax.vault.VaultManager(appContext) { documents }
+    }
+
     /** «Foto GPS»: fotos georreferenciadas con sello (solo canal libre, ver GeoPhotoStore.enabled). */
     val geoPhotos: com.scannerpromax.geo.GeoPhotoStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { com.scannerpromax.geo.GeoPhotoStore(appContext) }
 

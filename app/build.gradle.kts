@@ -179,6 +179,8 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    // Bóveda: huella/cara (BIOMETRIC_STRONG) o PIN del teléfono con BiometricPrompt + CryptoObject del Keystore.
+    implementation("androidx.biometric:biometric:1.1.0")
 
     // Cámara
     val camerax = "1.4.1"

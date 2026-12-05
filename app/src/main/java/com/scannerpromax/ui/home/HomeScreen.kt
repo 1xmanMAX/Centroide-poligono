@@ -114,7 +114,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    val documents by container.documents.documents.collectAsStateWithLifecycle()
+    val documents by container.documents.listed.collectAsStateWithLifecycle()
     // Carpetas de obra (Foto GPS, solo canal libre): encima de los documentos
     val obras = if (onOpenObra != null) {
         val geo = container.geoPhotos
