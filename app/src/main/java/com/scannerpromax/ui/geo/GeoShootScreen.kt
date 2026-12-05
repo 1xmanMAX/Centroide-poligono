@@ -701,7 +701,7 @@ private fun InAppGeoCamera(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RoundIcon("✕", "Cerrar", onClick = onClose)
-                        ProjectNameButton(project.nombre, actions, Modifier.weight(1f, fill = !landscape))
+                        Spacer(Modifier.weight(1f, fill = !landscape))
                         if (hasFlash) RoundIcon(
                             when (flash) { FlashSetting.OFF -> "⚡̸"; FlashSetting.AUTO -> "⚡A"; else -> "⚡" },
                             flash.label, active = flash == FlashSetting.ON,
@@ -868,23 +868,6 @@ private fun CropGuide(photo: Rect, crop: Rect) {
         drawRect(shade, Offset(p.left, c.top), androidx.compose.ui.geometry.Size(c.left - p.left, c.height))
         drawRect(shade, Offset(c.right, c.top), androidx.compose.ui.geometry.Size(p.right - c.right, c.height))
         drawRect(Color.White.copy(alpha = 0.6f), Offset(c.left, c.top), c.size, style = Stroke(width = 1.dp.toPx()))
-    }
-}
-
-/** Nombre del proyecto (tocar = cambiar de proyecto, renombrar o configurar). */
-@Composable
-private fun ProjectNameButton(name: String, actions: ProjectActions, modifier: Modifier = Modifier) {
-    var menu by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Text(
-            "📁 $name ▾", style = OverlayText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable(onClickLabel = "Cambiar de proyecto u opciones") { menu = true }.padding(vertical = 6.dp),
-        )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Cambiar de proyecto") }, onClick = { menu = false; actions.onChange() })
-            DropdownMenuItem(text = { Text("Cambiar el nombre") }, onClick = { menu = false; actions.onRename() })
-            DropdownMenuItem(text = { Text("Configurar proyecto (logo, sello, partidas…)") }, onClick = { menu = false; actions.onEdit() })
-        }
     }
 }
 

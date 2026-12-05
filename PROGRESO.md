@@ -567,3 +567,6 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
 - Verificado: testDebugUnitTest assembleDebug → 825 tests, 11 omitidos, 0 fallos; APK debug compila. Sin cambios en gradle.properties ni versionCode.
 
 - 2026-12-05: libre-geomenu integrado; Libre 1.12.0 (versionCode 13) entregado. 825 tests, 11 omitidos, 0 fallos. Menú ⋮, galería tipo Telegram con etiquetas, visor tipo Samsung, cámara minimalista + cámara del teléfono.
+
+- 2026-12-05: Libre 1.12.1 (versionCode 14): quitado el nombre del proyecto de la barra de la cámara.
+- En curso: rediseño del diálogo Exportar ZIP + exportar fotos seleccionadas (rama libre-geoexport).
