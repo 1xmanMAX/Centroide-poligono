@@ -361,6 +361,12 @@ data class GeoSettings(
     val disclosureAccepted: Boolean = false,
     /** Última compresión elegida al exportar el ZIP (por defecto HD, como Telegram). */
     val compresionExport: CompresionExport = CompresionExport.HD,
+    /** Últimas copias elegidas al exportar (con sello / sin sello / ambas). */
+    val selloExport: ExportVariant = ExportVariant.BOTH,
+    /** Última elección de «Copias para IA (para_ia/)». */
+    val paraIaExport: Boolean = true,
+    /** Último alcance elegido al exportar (todo, periodo o etiqueta; la selección de fotos NUNCA se recuerda). */
+    val alcanceExport: TipoAlcance = TipoAlcance.PERIODO,
     /** Ajuste avanzado: modo noche del fabricante SIEMPRE (si la cámara lo ofrece); por defecto automático con poca luz. */
     val nocheForzada: Boolean = false,
     /** Ajuste avanzado: vista previa del sello encima de la cámara (por defecto no: cámara limpia). */

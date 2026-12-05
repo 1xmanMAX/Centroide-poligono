@@ -1087,13 +1087,22 @@ class GeoPhotoStore(private val context: Context) {
     suspend fun export(
         pid: String, range: ExportRange, variant: ExportVariant, paraIa: Boolean, out: File,
         compresion: CompresionExport = CompresionExport.ORIGINAL, onProgress: ((Int, Int) -> Unit)? = null,
+    ): List<IndexRow> = export(pid, AlcanceExport.Periodo(range), variant, paraIa, out, compresion, onProgress)
+
+    /**
+     * Igual, con un [alcance] cualquiera: todo, periodo, fotos con unas etiquetas o una LISTA EXPLÍCITA de fotos
+     * ([AlcanceExport.Seleccion], con las incidencias que tengan alguna de esas fotos).
+     */
+    suspend fun export(
+        pid: String, alcance: AlcanceExport, variant: ExportVariant, paraIa: Boolean, out: File,
+        compresion: CompresionExport = CompresionExport.ORIGINAL, onProgress: ((Int, Int) -> Unit)? = null,
     ): List<IndexRow> = withContext(Dispatchers.IO) {
         val db = db(pid) ?: throw IllegalStateException("Proyecto inexistente")
         val tmp = File(context.cacheDir, "geo_export_tmp").apply { deleteRecursively(); mkdirs() }
         try {
             out.outputStream().use { o ->
                 GeoExport.writeZip(
-                    db, range, variant, o, ::stampedFile, ::originalFile,
+                    db, alcance, variant, o, ::stampedFile, ::originalFile,
                     reduceForAi = if (paraIa) { m, _, b -> reduceForAi(m, b) } else null, tmpDir = tmp,
                     compresion = compresion,
                     compress = { m, st, a, b -> compressForExport(m, st, a, b, compresion) },
@@ -1101,6 +1110,30 @@ class GeoPhotoStore(private val context: Context) {
                 )
             }
         } finally { tmp.deleteRecursively() }
+    }
+
+    /** Dimensiones (derechas) por archivo, para la estimación de tamaño (clave: ruta + fecha + bytes). */
+    private val dimsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+
+    private fun dims(f: File): Pair<Int, Int> =
+        dimsCache.getOrPut(f.path + "@" + f.lastModified() + "@" + f.length()) { runCatching { BitmapIO.decodeBounds(f.absolutePath) }.getOrDefault(0 to 0) }
+
+    /**
+     * Archivos de la app de los que saldrían las copias de cada foto (con sello, sin sello) para [EstimacionTamano]:
+     * solo tamaños y cabeceras (rápido, sin decodificar ni comprimir). La copia sin sello de una foto recortada se
+     * estima con la fracción del recorte.
+     */
+    suspend fun fuentesEstimacion(fotos: List<GeoPhotoMeta>): List<Pair<FuenteCopia?, FuenteCopia?>> = withContext(Dispatchers.IO) {
+        fotos.map { m ->
+            val st = stampedFile(m).takeIf { it.isFile }?.let { f -> dims(f).let { (w, h) -> FuenteCopia(f.length(), w, h) } }
+            val or = originalFile(m).takeIf { it.isFile }?.let { f ->
+                val (w, h) = dims(f)
+                val r = m.recorte?.takeIf { !it.isFull }
+                if (r == null) FuenteCopia(f.length(), w, h)
+                else FuenteCopia(Math.round(f.length() * (r.width * r.height).toDouble()), Math.round(w * r.width), Math.round(h * r.height))
+            }
+            st to or
+        }
     }
 
     companion object {

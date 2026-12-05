@@ -59,7 +59,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -85,11 +84,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.scannerpromax.di.AppContainer
 import com.scannerpromax.geo.CompresionExport
-import com.scannerpromax.geo.ExportRange
-import com.scannerpromax.geo.ExportVariant
 import com.scannerpromax.geo.FaseIncidencia
 import com.scannerpromax.geo.GeoExport
-import com.scannerpromax.geo.ResumenCompresion
 import com.scannerpromax.geo.GeoPhotoMeta
 import com.scannerpromax.geo.GeoPhotoStore
 import com.scannerpromax.geo.Incidencia
@@ -105,7 +101,6 @@ import com.scannerpromax.ui.components.ToggleRow
 import com.scannerpromax.ui.theme.ui
 import kotlinx.coroutines.launch
 import java.io.File
-import java.time.LocalDate
 import java.time.YearMonth
 
 // =====================================================================================================  proyectos
@@ -242,7 +237,7 @@ private val FiltrosSaver = listSaver<FiltrosGaleria, Any?>(
  * Configurar proyecto); pestañas en píldora («Todo» + etiquetas activas); filtros extra plegables; cuadrícula densa
  * de miniaturas cuadradas (estilo Telegram, la más reciente primero, por meses) con zoom por pellizco (3–9
  * columnas, se recuerda) y botón de desplazamiento rápido ▲▼. Tocar = visor; mantener pulsado = selección múltiple
- * («Etiquetar (n)», «Fecha y hora»).
+ * con barra de acciones («Compartir (n)», «Exportar (n)», «Etiquetar (n)», «Fecha y hora»).
  */
 @Composable
 internal fun GeoProjectScreen(
@@ -268,7 +263,9 @@ internal fun GeoProjectScreen(
     val filtros = filtrosRaw.validos(p.periodos.map { it.id }, p.partidas.map { it.codigo }, db.incidencias.map { it.id })
     var verFiltros by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf(false) }
+    // hoja «Exportar»: null = cerrada; lista = fotos seleccionadas (vacía = desde ⋮, sin selección)
+    var exportando by remember { mutableStateOf<List<String>?>(null) }
+    var compartiendo by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val pestana = pestanaValida(settings.pestanaGaleria[pid], p.etiquetas)
     fun elegirPestana(e: String?) = store.updateSettings { s -> s.copy(pestanaGaleria = if (e == null) s.pestanaGaleria - pid else s.pestanaGaleria + (pid to e)) }
     val activas = Etiquetas.activas(p.etiquetas).map { it.nombre }
@@ -295,6 +292,30 @@ internal fun GeoProjectScreen(
     var anchoLista by remember { mutableIntStateOf(1) }
     val listState = rememberLazyListState()
 
+    /**
+     * «Compartir (n)»: las fotos elegidas listas para el panel (sello, recorte y compresión de Ajustes), como varias
+     * imágenes (ACTION_SEND_MULTIPLE), sin ZIP.
+     */
+    fun compartirSeleccion(ids: Set<String>) {
+        if (compartiendo != null) return
+        val sel = db.fotos.filter { it.id in ids }.sortedWith(GeoExport.CRONOLOGICO)
+        if (sel.isEmpty()) return
+        compartiendo = 0 to sel.size
+        scope.launch {
+            runCatching {
+                val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+                sel.mapIndexed { i, m ->
+                    compartiendo = i to sel.size
+                    val dst = File(dir, "foto_" + m.id + "_sello.jpg")
+                    store.sharePhoto(pid, m.id, true, dst)
+                    dst to GeoExport.fileName(m, db.incidencias.firstOrNull { it.id == m.incidenciaId })
+                }
+            }.onSuccess { shareFiles(ctx, container, it, "image/jpeg", if (it.size == 1) "Compartir foto" else "Compartir ${it.size} fotos") }
+                .onFailure { toast(ctx, "No se pudieron preparar las fotos: ${it.message}") }
+            compartiendo = null
+        }
+    }
+
     GeoListScreen(
         title = p.nombre,
         subtitle = listOfNotNull(p.entidad.takeIf { it.isNotBlank() }, p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" }).joinToString(" · ").ifBlank { null },
@@ -309,7 +330,7 @@ internal fun GeoProjectScreen(
                     }
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = ui.elevated) {
-                    MenuEntrada("Exportar ZIP", AppIcons.Export) { menu = false; exporting = true }
+                    MenuEntrada("Exportar ZIP", AppIcons.Export) { menu = false; exportando = emptyList() }
                     MenuEntrada(if (open > 0) "Incidencias ($open abierta${if (open > 1) "s" else ""})" else "Incidencias", AppIcons.Warning) { menu = false; onIncidents() }
                     MenuEntrada("Etiquetas…", Icons.AutoMirrored.Outlined.Label) { menu = false; onEtiquetas() }
                     MenuEntrada(
@@ -321,11 +342,15 @@ internal fun GeoProjectScreen(
             }
         },
         bottom = {
-            if (selected.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { tagging = true }, modifier = Modifier.weight(1f)) { Text("Etiquetar (${selected.size})", maxLines = 1) }
-                OutlinedButton(onClick = { adjusting = true }, modifier = Modifier.weight(1f)) { Text("Fecha y hora", maxLines = 1) }
-                IconButton(onClick = { selected = emptySet() }) { Icon(AppIcons.Close, contentDescription = "Cancelar selección", tint = ui.secondaryLabel) }
-            } else
+            if (selected.isNotEmpty()) SeleccionBar(
+                n = selected.size,
+                onCompartir = { compartirSeleccion(selected) },
+                onExportar = { exportando = db.fotos.filter { it.id in selected }.sortedWith(GeoExport.CRONOLOGICO).map { it.id } },
+                onEtiquetar = { tagging = true },
+                onFecha = { adjusting = true },
+                onCancelar = { selected = emptySet() },
+                compartiendo = compartiendo,
+            ) else
             // botón GRANDE: abre la cámara de ESTE proyecto al instante (sin preguntar nada)
             Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
                 Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(26.dp))
@@ -444,7 +469,9 @@ internal fun GeoProjectScreen(
             }
         }
     }
-    if (exporting) ExportDialog(container, pid, initialPeriod = filtros.periodo) { exporting = false }
+    exportando?.let { sel ->
+        ExportSheet(container, pid, seleccion = sel, initialPeriod = filtros.periodo, initialEtiqueta = pestana) { exportando = null }
+    }
     if (tagging) EtiquetarDialog(selected.size, p.etiquetas, onDismiss = { tagging = false }) { poner, quitar ->
         tagging = false
         val ids = selected.toList()
@@ -494,6 +521,55 @@ internal fun MenuEntrada(texto: String, icon: ImageVector, onClick: () -> Unit) 
         leadingIcon = { Icon(icon, contentDescription = null, tint = ui.accent, modifier = Modifier.size(22.dp)) },
         onClick = onClick,
     )
+}
+
+/**
+ * Barra de acciones de la selección múltiple: «n seleccionadas» con ✕ y cuatro acciones con icono (Compartir (n),
+ * Exportar (n), Etiquetar (n), Fecha y hora). Mientras se preparan las fotos para compartir, su progreso.
+ */
+@Composable
+internal fun SeleccionBar(
+    n: Int,
+    onCompartir: () -> Unit,
+    onExportar: () -> Unit,
+    onEtiquetar: () -> Unit,
+    onFecha: () -> Unit,
+    onCancelar: () -> Unit,
+    compartiendo: Pair<Int, Int>? = null,
+) {
+    val ui = MaterialTheme.ui
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onCancelar) { Icon(AppIcons.Close, contentDescription = "Cancelar selección", tint = ui.secondaryLabel) }
+            Text(
+                compartiendo?.let { "Preparando ${it.first + 1} de ${it.second}…" } ?: if (n == 1) "1 seleccionada" else "$n seleccionadas",
+                color = ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            AccionSeleccion("Compartir ($n)", AppIcons.Share, enabled = n > 0 && compartiendo == null, onClick = onCompartir, modifier = Modifier.weight(1f))
+            AccionSeleccion("Exportar ($n)", AppIcons.Export, enabled = n > 0, onClick = onExportar, modifier = Modifier.weight(1f))
+            AccionSeleccion("Etiquetar ($n)", Icons.AutoMirrored.Outlined.Label, enabled = n > 0, onClick = onEtiquetar, modifier = Modifier.weight(1f))
+            AccionSeleccion("Fecha y hora", AppIcons.Rename, enabled = n > 0, onClick = onFecha, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun AccionSeleccion(texto: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    val c = if (enabled) ui.accent else ui.tertiaryLabel
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(24.dp))
+        Text(
+            texto, color = if (enabled) ui.label else ui.tertiaryLabel, style = MaterialTheme.typography.labelSmall,
+            maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+        )
+    }
 }
 
 /** Filtros extra (plegables desde ⋮): periodo, partida, incidencia, con problema, sin datos. */
@@ -572,126 +648,6 @@ private fun GridTile(
             modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(CircleShape).background(ui.accent).padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
-}
-
-/** Exportar ZIP: periodo, copias con/sin etiqueta, compresión, copias reducidas para IA; luego compartir o guardar en Descargas. */
-@Composable
-private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: String?, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val store = container.geoPhotos
-    val db = store.db(pid) ?: return
-    val p = db.proyecto
-    val scope = rememberCoroutineScope()
-    var period by remember { mutableStateOf(initialPeriod ?: p.periodos.lastOrNull()?.id) }
-    var custom by remember { mutableStateOf(false) }
-    var desde by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
-    var hasta by remember { mutableStateOf(LocalDate.now().toString()) }
-    var variant by remember { mutableStateOf(ExportVariant.BOTH) }
-    var paraIa by remember { mutableStateOf(true) }
-    // última compresión elegida (por defecto HD, como Telegram)
-    var compresion by remember { mutableStateOf(store.settings.value.compresionExport) }
-    var busy by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var result by remember { mutableStateOf<Triple<File, Int, ResumenCompresion>?>(null) }
-    fun range(): ExportRange? = when {
-        custom -> runCatching { ExportRange("${LocalDate.parse(desde.trim())} a ${LocalDate.parse(hasta.trim())}", LocalDate.parse(desde.trim()).toEpochDay(), LocalDate.parse(hasta.trim()).toEpochDay()) }.getOrNull()
-        period == null -> ExportRange.ALL
-        else -> p.periodos.firstOrNull { it.id == period }?.let(ExportRange::of)
-    }
-    BackHandler(enabled = busy) { }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (result == null) "Exportar ZIP" else "ZIP listo") },
-        text = {
-            val r = result
-            if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(28.dp)); Box(Modifier.width(12.dp))
-                val pr = progress
-                Text(
-                    if (pr != null && pr.second > 0 && pr.first < pr.second) {
-                        (if (compresion.comprime) "Comprimiendo fotos " else "Preparando fotos ") + "${pr.first + 1} de ${pr.second}…"
-                    } else "Preparando fotos y datos…",
-                )
-            } else if (r != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${r.second} fotos · ZIP de ${ResumenCompresion.mb(r.first.length())}.")
-                    if (r.third.archivos > 0) {
-                        Text(
-                            (if (compresion.comprime) "Fotos ${compresion.label}: " else "Fotos sin comprimir: ") + r.third.texto(),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Text("Incluye manifiesto.json y LEEME_PARA_IA.md con la instrucción para que una IA redacte el panel fotográfico.")
-                }
-            } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Periodo", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(!custom && period == null, { custom = false; period = null }, { Text("Todo") })
-                    p.periodos.forEach { pe -> FilterChip(!custom && period == pe.id, { custom = false; period = pe.id }, { Text(pe.nombre) }) }
-                    FilterChip(custom, { custom = true }, { Text("Rango…") })
-                }
-                if (custom) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(desde, { desde = it }, label = { Text("Desde (AAAA-MM-DD)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(hasta, { hasta = it }, label = { Text("Hasta") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Text("Fotos", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExportVariant.entries.forEach { v -> FilterChip(variant == v, { variant = v }, { Text(v.label) }) }
-                }
-                Text("Compresión", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CompresionExport.entries.forEach { c -> FilterChip(compresion == c, { compresion = c }, { Text(c.label) }) }
-                }
-                Text(
-                    when (compresion) {
-                        CompresionExport.HD -> "Como Telegram HD: lado largo hasta 2560 px, JPEG 99. Conserva GPS, fecha y descripciones."
-                        CompresionExport.ESTANDAR -> "Como Telegram normal: lado largo hasta 1280 px, JPEG 80. Mucho más liviano; sello legible."
-                        CompresionExport.ORIGINAL -> "Las fotos tal cual están en la app (más pesado)."
-                    },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.ui.secondaryLabel,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(paraIa, { paraIa = it })
-                    Text("Copias reducidas para IA (1600 px, carpeta para_ia/)")
-                }
-                val rr = range()
-                Text(if (rr == null) "Fechas no válidas" else "${GeoExport.photosIn(db, rr).size} fotos · ${GeoExport.incidentsIn(db, rr).size} incidencias", color = MaterialTheme.ui.secondaryLabel)
-            }
-        },
-        confirmButton = {
-            val r = result
-            if (r != null) TextButton(onClick = {
-                shareFiles(ctx, container, listOf(r.first to r.first.name), "application/zip", "Compartir ZIP")
-            }) { Text("Compartir") }
-            else TextButton(enabled = !busy && range() != null, onClick = {
-                val rr = range() ?: return@TextButton
-                busy = true
-                progress = null
-                val modo = compresion
-                store.updateSettings { it.copy(compresionExport = modo) }
-                scope.launch {
-                    runCatching {
-                        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-                        val out = File(dir, GeoExport.safe("${p.nombre} - ${rr.nombre}", 90) + ".zip")
-                        val rows = store.export(pid, rr, variant, paraIa, out, modo) { done, total -> progress = done to total }
-                        result = Triple(out, rows.size, ResumenCompresion.of(rows))
-                    }.onFailure { toast(ctx, "No se pudo exportar: ${it.message}") }
-                    busy = false
-                }
-            }) { Text("Exportar") }
-        },
-        dismissButton = {
-            val r = result
-            if (r != null) TextButton(onClick = {
-                scope.launch {
-                    runCatching { container.imageExporter.saveToDownloads(r.first, r.first.name, "application/zip", "zip") }
-                        .onSuccess { toast(ctx, "Guardado en Descargas/EscanerProMax") }
-                        .onFailure { toast(ctx, "No se pudo guardar: ${it.message}") }
-                }
-            }) { Text("Guardar en Descargas") }
-            else TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") }
-        },
-    )
 }
 
 // =====================================================================================================  incidencias

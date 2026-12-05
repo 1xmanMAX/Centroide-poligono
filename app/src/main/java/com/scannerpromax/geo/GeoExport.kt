@@ -12,8 +12,17 @@ import java.util.TimeZone
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Qué copias van en el ZIP. */
-enum class ExportVariant(val label: String) { STAMPED("Con etiqueta"), ORIGINAL("Sin etiqueta"), BOTH("Ambas") }
+/**
+ * Qué copias van en el ZIP: con SELLO (texto con UTM, fecha/hora, mapa y logo dibujado sobre la foto), sin sello (foto
+ * final limpia) o ambas (carpetas `con_sello/` y `sin_sello/`). «Sello» y no «etiqueta»: las etiquetas son las palabras
+ * (#MovTierras…) con que se agrupan las fotos. [clave] = valor en el manifiesto; [carpeta] = carpeta con «Ambas».
+ */
+@kotlinx.serialization.Serializable
+enum class ExportVariant(val label: String, val clave: String, val carpeta: String) {
+    STAMPED("Con sello", "con_sello", "con_sello"),
+    ORIGINAL("Sin sello", "sin_sello", "sin_sello"),
+    BOTH("Ambas", "ambas", ""),
+}
 
 /** Rango de la exportación (días locales, ambos incluidos) con un nombre («Noviembre 2026»). */
 data class ExportRange(val nombre: String, val desdeDia: Long, val hastaDia: Long) {
@@ -22,6 +31,51 @@ data class ExportRange(val nombre: String, val desdeDia: Long, val hastaDia: Lon
         val ALL = ExportRange("Todo", Long.MIN_VALUE / 4, Long.MAX_VALUE / 4)
     }
 }
+
+/**
+ * QUÉ se exporta (alcance): todo, un periodo (o rango de fechas), las fotos con alguna de unas etiquetas, o una
+ * selección explícita de fotos (por id). Las incidencias incluidas: en «Todo» y «Periodo», las que se solapan con el
+ * rango; en «Etiqueta» y «Selección», las que tienen alguna foto exportada.
+ */
+sealed class AlcanceExport {
+    abstract val tipo: TipoAlcance
+    /** Nombre legible («Noviembre 2026», «Etiqueta MovTierras», «Selección de 3 fotos»): carpeta raíz del ZIP. */
+    abstract val nombre: String
+
+    data object Todo : AlcanceExport() {
+        override val tipo get() = TipoAlcance.TODO
+        override val nombre get() = ExportRange.ALL.nombre
+    }
+
+    data class Periodo(val range: ExportRange) : AlcanceExport() {
+        override val tipo get() = if (range == ExportRange.ALL) TipoAlcance.TODO else TipoAlcance.PERIODO
+        override val nombre get() = range.nombre
+    }
+
+    data class PorEtiquetas(val etiquetas: List<String>) : AlcanceExport() {
+        override val tipo get() = TipoAlcance.ETIQUETA
+        override val nombre get() = (if (etiquetas.size == 1) "Etiqueta " else "Etiquetas ") + etiquetas.joinToString(", ")
+    }
+
+    data class Seleccion(val ids: List<String>) : AlcanceExport() {
+        override val tipo get() = TipoAlcance.SELECCION
+        override val nombre get() = if (ids.size == 1) "Selección de 1 foto" else "Selección de ${ids.size} fotos"
+    }
+
+    /** Rango de días del manifiesto: el del periodo, o el que abarcan las fotos exportadas (null = sin fotos). */
+    fun rango(fotos: List<GeoPhotoMeta>, zone: ZoneId): ExportRange? = when (this) {
+        is Todo -> ExportRange.ALL
+        is Periodo -> range
+        else -> if (fotos.isEmpty()) null else {
+            val d = fotos.map { Instant.ofEpochMilli(it.captureTimeMs).atZone(zone).toLocalDate().toEpochDay() }
+            ExportRange(nombre, d.min(), d.max())
+        }
+    }
+}
+
+/** Tipo de alcance (lo que se recuerda en los ajustes; [SELECCION] nunca se recuerda). [clave] = manifiesto. */
+@kotlinx.serialization.Serializable
+enum class TipoAlcance(val clave: String) { TODO("todo"), PERIODO("periodo"), ETIQUETA("etiqueta"), SELECCION("seleccion") }
 
 /**
  * Una foto tal como entró en el ZIP: tamaño del archivo de la app ([bytesOriginal]: `foto.jpg` u `original.jpg`) y
@@ -82,7 +136,7 @@ data class IndexRow(
 
 /**
  * ZIP de un proyecto y periodo para el panel fotográfico del informe mensual: fotos por partida e incidencia (con y/o
- * sin etiqueta; byte a byte o comprimidas como Telegram según [CompresionExport], siempre con sus metadatos), índice (Excel .xlsx + CSV UTF-8 con BOM),
+ * sin sello; byte a byte o comprimidas como Telegram según [CompresionExport], siempre con sus metadatos), índice (Excel .xlsx + CSV UTF-8 con BOM),
  * resumen de incidencias (.xlsx + CSV) y puntos KML (Google Earth / QGIS). Sin Android: probado en la JVM.
  */
 object GeoExport {
@@ -135,6 +189,50 @@ object GeoExport {
         original: (GeoPhotoMeta) -> File?,
         zone: ZoneId = ZoneId.systemDefault(),
         nowMs: Long = System.currentTimeMillis(),
+        reduceForAi: ((GeoPhotoMeta, File, File) -> Boolean)? = null,
+        tmpDir: File? = null,
+        compresion: CompresionExport = CompresionExport.ORIGINAL,
+        compress: ((GeoPhotoMeta, Boolean, File, File) -> FotoComprimida?)? = null,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ): List<IndexRow> = writeZip(
+        db, AlcanceExport.Periodo(range), variant, out, stamped, original, zone, nowMs, reduceForAi, tmpDir, compresion, compress, onProgress,
+    )
+
+    /** Fotos del [alcance], en orden cronológico. */
+    fun photosOf(db: ProyectoDb, alcance: AlcanceExport, zone: ZoneId = ZoneId.systemDefault()): List<GeoPhotoMeta> = when (alcance) {
+        is AlcanceExport.Todo -> photosIn(db, ExportRange.ALL, zone)
+        is AlcanceExport.Periodo -> photosIn(db, alcance.range, zone)
+        is AlcanceExport.PorEtiquetas -> db.fotos.filter { f -> alcance.etiquetas.any { Etiquetas.tiene(f.etiquetas, it) } }.sortedWith(CRONOLOGICO)
+        is AlcanceExport.Seleccion -> alcance.ids.toSet().let { ids -> db.fotos.filter { it.id in ids }.sortedWith(CRONOLOGICO) }
+    }
+
+    /**
+     * Incidencias del [alcance]: con Todo/Periodo, las que se solapan con el rango (aunque no tengan fotos); con
+     * Etiqueta/Selección, solo las que tienen ALGUNA foto entre [fotos].
+     */
+    fun incidentsOf(db: ProyectoDb, alcance: AlcanceExport, fotos: List<GeoPhotoMeta>, zone: ZoneId = ZoneId.systemDefault()): List<Incidencia> = when (alcance) {
+        is AlcanceExport.Todo -> incidentsIn(db, ExportRange.ALL, zone)
+        is AlcanceExport.Periodo -> incidentsIn(db, alcance.range, zone)
+        else -> fotos.mapNotNull { it.incidenciaId }.toSet().let { ids -> db.incidencias.filter { it.id in ids }.sortedBy { it.numero } }
+    }
+
+    /** Nombre del ZIP por defecto: «Obra - Noviembre 2026» (periodo) o «Obra - Selección de 3 fotos - 2026-12-05». */
+    fun nombreZipPorDefecto(p: Proyecto, alcance: AlcanceExport, hoy: LocalDate): String =
+        safe(if (alcance is AlcanceExport.Periodo && alcance.range != ExportRange.ALL) "${p.nombre} - ${alcance.nombre}" else "${p.nombre} - ${alcance.nombre} - $hoy", 90)
+
+    /** Nombre de archivo del ZIP a partir de lo que escribió el usuario (vacío = [porDefecto]; sin «.zip» repetido). */
+    fun archivoZip(escrito: String, porDefecto: String): String =
+        (safe(escrito.trim().removeSuffix(".zip").removeSuffix(".ZIP"), 90).ifBlank { porDefecto }) + ".zip"
+
+    fun writeZip(
+        db: ProyectoDb,
+        alcance: AlcanceExport,
+        variant: ExportVariant,
+        out: OutputStream,
+        stamped: (GeoPhotoMeta) -> File?,
+        original: (GeoPhotoMeta) -> File?,
+        zone: ZoneId = ZoneId.systemDefault(),
+        nowMs: Long = System.currentTimeMillis(),
         /** Copia reducida para la IA (foto, archivo de la app → dst, conservando metadatos); null = sin carpeta para_ia/. */
         reduceForAi: ((GeoPhotoMeta, File, File) -> Boolean)? = null,
         tmpDir: File? = null,
@@ -149,10 +247,10 @@ object GeoExport {
         onProgress: ((Int, Int) -> Unit)? = null,
     ): List<IndexRow> {
         val p = db.proyecto
-        val photos = photosIn(db, range, zone)
-        val incs = incidentsIn(db, range, zone)
+        val photos = photosOf(db, alcance, zone)
+        val incs = incidentsOf(db, alcance, photos, zone)
         val incById = db.incidencias.associateBy { it.id }
-        val rootName = safe("${p.nombre} - ${range.nombre}", 90)
+        val rootName = safe("${p.nombre} - ${alcance.nombre}", 90)
         val rows = ArrayList<IndexRow>()
         val used = HashSet<String>()
         ZipOutputStream(out.buffered(64 * 1024)).use { zip ->
@@ -167,7 +265,7 @@ object GeoExport {
             val variants = when (variant) {
                 ExportVariant.STAMPED -> listOf("" to true)
                 ExportVariant.ORIGINAL -> listOf("" to false)
-                ExportVariant.BOTH -> listOf("Con etiqueta/" to true, "Sin etiqueta/" to false)
+                ExportVariant.BOTH -> listOf("${ExportVariant.STAMPED.carpeta}/" to true, "${ExportVariant.ORIGINAL.carpeta}/" to false)
             }
             for ((idx, m) in photos.withIndex()) {
                 onProgress?.invoke(idx, photos.size)
@@ -198,7 +296,7 @@ object GeoExport {
                     if (first == null) first = rel
                     if (isStamped) { stampedPath = rel; stampedComp = comp } else { originalPath = rel; originalComp = comp }
                 }
-                // copia reducida para la IA: de la foto final sin sello (el original recortado) o, si no hay, de la etiquetada
+                // copia reducida para la IA: de la foto final sin sello (el original recortado) o, si no hay, de la que lleva sello
                 var aiPath: String? = null
                 if (first != null && reduceForAi != null && tmpDir != null) {
                     val src = original(m)?.takeIf { it.isFile } ?: stamped(m)?.takeIf { it.isFile }
@@ -221,8 +319,8 @@ object GeoExport {
             put("$rootName/incidencias.csv", csv(incSheet))
             put("$rootName/indice.xlsx", Xlsx.build(listOf("Fotos" to fotosSheet, "Incidencias" to incSheet)))
             put("$rootName/puntos.kmz", kmz(kml(p, rows)))
-            put("$rootName/manifiesto.json", GeoManifest.build(db, range, variant, rows, incs, nowMs, zone, compresion).toByteArray(Charsets.UTF_8))
-            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, range, variant, rows.size, incs.size, reduceForAi != null, nowMs, compresion, ResumenCompresion.of(rows), rows.map { it.meta }.filter { it.fechaEditada }).toByteArray(Charsets.UTF_8))
+            put("$rootName/manifiesto.json", GeoManifest.build(db, alcance, variant, rows, incs, nowMs, zone, compresion).toByteArray(Charsets.UTF_8))
+            put("$rootName/LEEME_PARA_IA.md", GeoManifest.readmeForAi(p, alcance.rango(photos, zone) ?: ExportRange(alcance.nombre, 0, 0), variant, rows.size, incs.size, reduceForAi != null, nowMs, compresion, ResumenCompresion.of(rows), rows.map { it.meta }.filter { it.fechaEditada }, alcance).toByteArray(Charsets.UTF_8))
         }
         return rows
     }
@@ -311,6 +409,78 @@ object GeoExport {
         val bos = java.io.ByteArrayOutputStream()
         ZipOutputStream(bos).use { z -> z.putNextEntry(ZipEntry("doc.kml")); z.write(kml.toByteArray(Charsets.UTF_8)); z.closeEntry() }
         return bos.toByteArray()
+    }
+}
+
+/**
+ * Archivo de la app del que sale una copia del ZIP (para estimar su tamaño sin comprimir nada): [bytes] y dimensiones
+ * de la imagen que se exportará (ya recortada; 0 = desconocidas).
+ */
+data class FuenteCopia(val bytes: Long, val ancho: Int = 0, val alto: Int = 0)
+
+/**
+ * Estimación RÁPIDA del tamaño del ZIP («~48 MB → ~9 MB») sin comprimir nada: por copia, píxeles de salida (lado largo
+ * ≤ el de [CompresionExport]) × bytes por píxel típicos del JPEG de esa calidad en fotos de obra (HD/JPEG 99 ≈ 0,45 B/px;
+ * Estándar/JPEG 80 ≈ 0,13 B/px), nunca más que el archivo de la app reducido en proporción (y nunca más que el archivo:
+ * al exportar se usa el de la app si la copia no sale más pequeña). «Original» = el archivo tal cual. para_ia/ suma
+ * ≈ 0,2 B/px a 1600 px. Es orientativa (±30 %): el tamaño real se muestra al terminar.
+ */
+object EstimacionTamano {
+    const val BPP_HD = 0.45
+    const val BPP_ESTANDAR = 0.13
+    const val BPP_IA = 0.2
+    const val LADO_IA = 1600
+
+    private fun escala(ancho: Int, alto: Int, lado: Int): Double {
+        val l = maxOf(ancho, alto)
+        return if (lado <= 0 || l <= lado) 1.0 else lado.toDouble() / l
+    }
+
+    /** Bytes estimados de una copia exportada con [modo]. */
+    fun copia(f: FuenteCopia, modo: CompresionExport): Long {
+        if (!modo.comprime || f.bytes <= 0) return f.bytes
+        val bpp = if (modo == CompresionExport.HD) BPP_HD else BPP_ESTANDAR
+        if (f.ancho <= 0 || f.alto <= 0) return Math.round(f.bytes * (if (modo == CompresionExport.HD) 0.4 else 0.08))
+        val e = escala(f.ancho, f.alto, modo.ladoLargo)
+        val px = f.ancho * e * f.alto * e
+        val porPixeles = px * bpp
+        val proporcional = f.bytes * e * e
+        return Math.round(minOf(porPixeles, proporcional, f.bytes.toDouble()))
+    }
+
+    /** Copia para la IA (1600 px, JPEG 85). */
+    fun copiaIa(f: FuenteCopia): Long {
+        if (f.ancho <= 0 || f.alto <= 0) return Math.round(f.bytes * 0.1)
+        val e = escala(f.ancho, f.alto, LADO_IA)
+        return Math.round(minOf(f.ancho * e * f.alto * e * BPP_IA, f.bytes.toDouble()))
+    }
+
+    /**
+     * (antes, después): suma de los archivos de la app de las copias que irían al ZIP y su tamaño estimado tras la
+     * compresión (+ para_ia/ si [paraIa], que no existe «antes»). [copias] = (con sello, sin sello) por foto; null =
+     * esa copia no existe.
+     */
+    fun total(copias: List<Pair<FuenteCopia?, FuenteCopia?>>, variant: ExportVariant, modo: CompresionExport, paraIa: Boolean): Pair<Long, Long> {
+        var antes = 0L
+        var despues = 0L
+        for ((st, orig) in copias) {
+            val usadas = when (variant) {
+                ExportVariant.STAMPED -> listOfNotNull(st)
+                ExportVariant.ORIGINAL -> listOfNotNull(orig)
+                ExportVariant.BOTH -> listOfNotNull(st, orig)
+            }
+            if (usadas.isEmpty()) continue
+            usadas.forEach { antes += it.bytes; despues += copia(it, modo) }
+            if (paraIa) (orig ?: st)?.let { despues += copiaIa(it) }
+        }
+        return antes to despues
+    }
+
+    /** «~48 MB → ~9 MB», o «~48 MB» si no cambia (Original sin IA). */
+    fun texto(antesDespues: Pair<Long, Long>): String {
+        val (a, d) = antesDespues
+        val ma = ResumenCompresion.mb(a); val md = ResumenCompresion.mb(d)
+        return if (ma == md) "~$ma" else "~$ma → ~$md"
     }
 }
 

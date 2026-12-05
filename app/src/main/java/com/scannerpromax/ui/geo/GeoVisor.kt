@@ -127,6 +127,7 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
     var menu by remember { mutableStateOf(false) }
     var cropping by remember { mutableStateOf(false) }
     var borrar by remember { mutableStateOf(false) }
+    var exportar by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val zooms = remember { mutableStateMapOf<String, ZoomState>() }
     val zoomed = zooms[m.id]?.zoomed == true
@@ -215,6 +216,7 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.ui.elevated) {
                         MenuEntrada(if (conSello) "Ver sin sello (original)" else "Ver con sello", AppIcons.Gallery) { menu = false; conSello = !conSello }
                         MenuEntrada("Detalles", AppIcons.Settings) { menu = false; scope.launch { panel.animateTo(1f) } }
+                        MenuEntrada("Exportar esta foto", AppIcons.Export) { menu = false; exportar = m.id }
                         MenuEntrada("Ajustar encuadre", AppIcons.Scan) { menu = false; cropping = true }
                         MenuEntrada("Volver a estampar", AppIcons.Camera) { menu = false; reestampar() }
                         m.loteId?.let { l -> MenuEntrada("Datos del lote", AppIcons.Folder) { menu = false; onBatch(l) } }
@@ -241,6 +243,7 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
         }
     }
     if (cropping) CropDialog(store, m, onDismiss = { cropping = false })
+    exportar?.let { id -> ExportSheet(container, pid, seleccion = listOf(id)) { exportar = null } }
     if (borrar) AlertDialog(
         onDismissRequest = { borrar = false },
         title = { Text("¿Eliminar ${m.codigo}?") },
