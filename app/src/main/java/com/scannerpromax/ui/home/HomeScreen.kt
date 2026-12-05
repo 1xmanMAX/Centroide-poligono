@@ -168,13 +168,7 @@ fun HomeScreen(
             inFolder
         } else {
             delay(SEARCH_DEBOUNCE_MS)
-            withContext(Dispatchers.Default) {
-                inFolder.filter { d ->
-                    d.title.contains(q, ignoreCase = true) ||
-                        com.scannerpromax.ai.jev.JevCapture.folderLabel(d.category)?.contains(q, ignoreCase = true) == true ||
-                        d.pages.any { p -> (p.ocrEditedText ?: p.ocrText)?.contains(q, ignoreCase = true) == true }
-                }
-            }
+            withContext(Dispatchers.Default) { homeSearch(inFolder, q) }
         }
         filtered = result
     }
@@ -696,4 +690,11 @@ private fun VaultEntry(onClick: () -> Unit, modifier: Modifier = Modifier) {
         }
         Icon(AppIcons.Chevron, contentDescription = null, tint = ui.tertiaryLabel, modifier = Modifier.size(16.dp))
     }
+}
+
+/** Búsqueda de Inicio por título, carpeta y texto reconocido (sobre la lista visible: nunca incluye la Bóveda). */
+internal fun homeSearch(docs: List<Document>, q: String): List<Document> = docs.filter { d ->
+    d.title.contains(q, ignoreCase = true) ||
+        com.scannerpromax.ai.jev.JevCapture.folderLabel(d.category)?.contains(q, ignoreCase = true) == true ||
+        d.pages.any { p -> (p.ocrEditedText ?: p.ocrText)?.contains(q, ignoreCase = true) == true }
 }

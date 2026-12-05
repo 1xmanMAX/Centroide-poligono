@@ -251,7 +251,7 @@ class DocumentRepository(
      * Documento para la integración con otras apps (PinDesk, «Adjuntar», ACTION_EDIT): null si no existe o va camino de
      * la Bóveda. Los documentos ya cifrados no están en el repositorio, así que tampoco salen.
      */
-    suspend fun getForIntegration(docId: String): Document? = if (docId in vaultPending) null else get(docId)
+    suspend fun getForIntegration(docId: String): Document? = VaultVisibility.forIntegration(get(docId), vaultPending)
 
     fun vaultPendingIds(): Set<String> = vaultPending.toSet()
 
@@ -1847,7 +1847,7 @@ class DocumentRepository(
     private fun publish() {
         val all = docs.values.sortedByDescending { it.updatedAt }
         _documents.value = all
-        _listed.value = if (vaultPending.isEmpty()) all else all.filter { it.id !in vaultPending }
+        _listed.value = VaultVisibility.listed(all, vaultPending)
     }
 
     private fun writeDocJson(doc: Document, sync: Boolean = true) {

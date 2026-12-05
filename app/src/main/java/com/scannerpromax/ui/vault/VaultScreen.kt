@@ -209,7 +209,10 @@ fun VaultScreen(
         }
     }
 
+    // La huella se pide sola UNA vez al entrar (no tras un bloqueo por inactividad con la pantalla abierta).
+    var autoPrompted by rememberSaveable { mutableStateOf(false) }
     val unlock: () -> Unit = {
+        autoPrompted = true
         runBusy("Abriendo…") {
             val act = context.findFragmentActivity() ?: throw IllegalStateException("Sin actividad")
             unlockVault(act, vault)
@@ -271,7 +274,7 @@ fun VaultScreen(
                         }
                     }
                 },
-                autoPrompt = busyJob == null && problem == null && !invalidated,
+                autoPrompt = !autoPrompted && busyJob == null && problem == null && !invalidated,
             )
             viewing != null -> VaultViewer(
                 container = container,
@@ -498,13 +501,7 @@ private fun VaultLockedPage(
     val ui = MaterialTheme.ui
     var askRecovery by remember { mutableStateOf(false) }
     // Pide la huella nada más entrar (una vez por visita).
-    var prompted by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!prompted && autoPrompt) {
-            prompted = true
-            onUnlock()
-        }
-    }
+    LaunchedEffect(Unit) { if (autoPrompt) onUnlock() }
     Column(
         Modifier
             .fillMaxSize()
