@@ -208,7 +208,7 @@ class GeoCompresionTest {
                 assertEquals(tot.bytesOriginal, c["bytes_original_total"]!!.jsonPrimitive.content.toLong())
                 assertTrue(tot.texto(), tot.texto().contains("→"))
                 val fc = ((man["fotos"] as JsonArray)[0] as JsonObject)["compresion"] as JsonObject
-                val ce = fc["con_etiqueta"] as JsonObject
+                val ce = fc["con_sello"] as JsonObject
                 assertEquals(r.stampedComp!!.bytesExportado, ce["bytes_exportado"]!!.jsonPrimitive.content.toLong())
                 assertEquals(expW, ce["ancho"]!!.jsonPrimitive.content.toInt())
                 val leeme = String(bytes(z, "$root/LEEME_PARA_IA.md"), Charsets.UTF_8)

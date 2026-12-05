@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package com.scannerpromax.ui.geo
 
@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -407,8 +409,9 @@ internal fun ExportOpciones(
         add(TipoAlcance.TODO); add(TipoAlcance.PERIODO)
         if (etiquetas.isNotEmpty()) add(TipoAlcance.ETIQUETA)
     }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(tipos, key = { it.clave }) { t ->
+    // pocas opciones (≤ 4): todas a la vista, en filas ordenadas (nunca una opción escondida tras el borde)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        tipos.forEach { t ->
             ChipExport(
                 when (t) {
                     TipoAlcance.SELECCION -> "Seleccionadas ($nSeleccion)"

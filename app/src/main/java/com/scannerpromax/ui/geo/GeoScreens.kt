@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -84,6 +85,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.scannerpromax.di.AppContainer
 import com.scannerpromax.geo.CompresionExport
+import com.scannerpromax.geo.ayuda
+import com.scannerpromax.geo.corto
 import com.scannerpromax.geo.FaseIncidencia
 import com.scannerpromax.geo.GeoExport
 import com.scannerpromax.geo.GeoPhotoMeta
@@ -198,12 +201,9 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
                 item {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Compresión", fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CompresionExport.entries.forEach { c ->
-                                FilterChip(settings.compresionExport == c, { store.updateSettings { it.copy(compresionExport = c) } }, { Text(c.label) })
-                            }
-                        }
-                        Text(settings.compresionExport.detalle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.ui.secondaryLabel)
+                        // mismo segmentado que la hoja «Exportar» (la elegida rellena de acento, legible en oscuro)
+                        SegmentosExport(CompresionExport.entries, settings.compresionExport, { it.corto }, { c -> store.updateSettings { it.copy(compresionExport = c) } })
+                        Text(settings.compresionExport.ayuda + " · " + settings.compresionExport.detalle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.ui.secondaryLabel)
                     }
                 }
             }
@@ -547,7 +547,7 @@ internal fun SeleccionBar(
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            AccionSeleccion("Compartir ($n)", AppIcons.Share, enabled = n > 0 && compartiendo == null, onClick = onCompartir, modifier = Modifier.weight(1f))
+            AccionSeleccion("Compartir ($n)", Icons.Outlined.Share, enabled = n > 0 && compartiendo == null, onClick = onCompartir, modifier = Modifier.weight(1f))
             AccionSeleccion("Exportar ($n)", AppIcons.Export, enabled = n > 0, onClick = onExportar, modifier = Modifier.weight(1f))
             AccionSeleccion("Etiquetar ($n)", Icons.AutoMirrored.Outlined.Label, enabled = n > 0, onClick = onEtiquetar, modifier = Modifier.weight(1f))
             AccionSeleccion("Fecha y hora", AppIcons.Rename, enabled = n > 0, onClick = onFecha, modifier = Modifier.weight(1f))

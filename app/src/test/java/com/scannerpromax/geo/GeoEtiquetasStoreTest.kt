@@ -193,4 +193,29 @@ class GeoEtiquetasStoreTest {
         val t2 = GeoThumbs.obtener(dir, src)!!
         assertFalse(t == t2); assertFalse(t.exists())
     }
+
+    /** Exportar una lista explícita de fotos desde el almacén (Exportar (n) de la galería) y la estimación de tamaño. */
+    @Test fun exportarSeleccionadasYEstimarTamano() = runBlocking<Unit> {
+        val a = foto(1); foto(2); val c = foto(3)
+        val zip = File(ctx.cacheDir, "sel.zip")
+        val rows = store.export(pid, AlcanceExport.Seleccion(listOf(c.id, a.id)), ExportVariant.BOTH, paraIa = false, out = zip, compresion = CompresionExport.HD)
+        assertEquals(listOf(a.id, c.id), rows.map { it.meta.id })
+        ZipFile(zip).use { z ->
+            val names = z.entries().toList().map { it.name }
+            assertEquals(4, names.count { it.endsWith(".jpg") })
+            assertTrue(names.any { "/con_sello/" in it }); assertTrue(names.any { "/sin_sello/" in it })
+            val man = Json.parseToJsonElement(String(z.getInputStream(z.getEntry(names.first { it.endsWith("manifiesto.json") })).readBytes(), Charsets.UTF_8)) as JsonObject
+            assertEquals("seleccion", (man["alcance"] as JsonObject)["tipo"]!!.jsonPrimitive.content)
+        }
+        // estimación: tamaños y dimensiones de los archivos de la app, sin comprimir nada
+        val fuentes = store.fuentesEstimacion(listOf(a, c))
+        assertEquals(2, fuentes.size)
+        fuentes.forEach { (st, or) ->
+            assertTrue(st!!.bytes > 0 && st.ancho > 0 && st.alto > 0)
+            assertTrue(or!!.bytes > 0 && or.ancho > 0)
+        }
+        val (antes, despues) = EstimacionTamano.total(fuentes, ExportVariant.BOTH, CompresionExport.HD, paraIa = false)
+        assertEquals(fuentes.sumOf { it.first!!.bytes + it.second!!.bytes }, antes)
+        assertTrue(despues in 1..antes)
+    }
 }

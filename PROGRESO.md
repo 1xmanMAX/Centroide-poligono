@@ -570,3 +570,28 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
 
 - 2026-12-05: Libre 1.12.1 (versionCode 14): quitado el nombre del proyecto de la barra de la cámara.
 - En curso: rediseño del diálogo Exportar ZIP + exportar fotos seleccionadas (rama libre-geoexport).
+
+## 2026-12-05: Foto GPS — hoja «Exportar» rediseñada + exportar/compartir las seleccionadas (rama `libre-geoexport`, agente, pendiente de integrar en libre)
+Petición: «Mejora la UI de exportar y añade la opción de exportar las imágenes seleccionadas». Notas: /tmp/claude-0/bench/notes_geoexport.md.
+- **Hoja «Exportar»** (ui/geo/GeoExportSheet.kt, ModalBottomSheet; sustituye al AlertDialog «Exportar ZIP»): Qué exportar
+  (chips rellenos de acento con ✓ / contorno: «Seleccionadas (n)» —solo con selección y entonces preseleccionada—, Todo,
+  Periodo → periodos + «Rango de fechas…» con DateRangePicker, Etiqueta → una o varias); resumen en vivo «35 fotos ·
+  0 incidencias / ~48 MB → ~9 MB» (estimación sin comprimir: EstimacionTamano); Sello «Con sello | Sin sello | Ambas» y
+  Calidad «HD | Estándar | Original» (SegmentosExport: segmentado M3 con la elegida rellena de acento, legible en
+  claro/oscuro) con una línea de ayuda; «Más opciones ▸» (copias para IA, nombre del ZIP editable con valor por defecto
+  proyecto + periodo/fecha); botón grande «Exportar N fotos» (deshabilitado si no hay fotos). Progreso y resultado (ahorro,
+  Compartir / Guardar en Descargas / Listo) en la misma hoja. Recuerda sello, calidad, IA y el tipo de alcance (GeoSettings
+  selloExport/paraIaExport/alcanceExport), nunca «Seleccionadas». Ajustes › Foto GPS › Compresión usa el mismo segmentado.
+- **Selección múltiple de la galería**: barra con «n seleccionadas» ✕ y Compartir (n) / Exportar (n) / Etiquetar (n) / Fecha y
+  hora. Compartir = fotos listas para el panel (sello, recorte, compresión de Ajustes) por ACTION_SEND_MULTIPLE, sin ZIP.
+  Visor ⋮ › «Exportar esta foto».
+- **GeoExport**: AlcanceExport (Todo, Periodo, PorEtiquetas, Seleccion = lista explícita de ids), photosOf/incidentsOf
+  (con etiqueta/selección: solo incidencias con alguna foto exportada); store.export(pid, alcance, …) (la firma con
+  ExportRange sigue). «Etiqueta» → «sello»: carpetas `con_sello/` y `sin_sello/` (antes «Con etiqueta/»), manifiesto v2
+  (`copias`, `archivos`, `compresion` con claves con_sello/sin_sello; bloque `alcance` con tipo, etiquetas, fotos_ids,
+  fotos_codigos, incidencias_incluidas; periodo = días de las fotos en selección/etiqueta), LEEME_PARA_IA actualizado.
+- Tests: geo/GeoExportAlcanceTest (lista de ids, etiqueta, con_sello/sin_sello, LEEME, estimación, nombre del ZIP, opciones
+  recordadas), GeoEtiquetasStoreTest (export de selección desde el almacén + fuentesEstimacion), GeoDarkThemeTest (hoja y
+  barra de selección: contraste ≥ 4,5:1 y elegida rellena de acento ≥ 3:1 frente a las demás, claro y oscuro);
+  GeoAndroidTest/GeoCompresionTest adaptados a con_sello/schema 2.
+- Verificado: testDebugUnitTest assembleDebug → 837 tests, 11 omitidos, 0 fallos. Sin cambios en gradle.properties ni versionCode.

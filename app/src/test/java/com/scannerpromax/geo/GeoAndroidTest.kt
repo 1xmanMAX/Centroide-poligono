@@ -170,9 +170,9 @@ class GeoAndroidTest {
         ZipFile(zipFile).use { z ->
             val names = z.entries().toList().map { it.name }
             val root = "Mejoramiento del Jr. Lima - Noviembre 2026/"
-            assertTrue(names.toString(), names.contains(root + "Con etiqueta/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg"))
-            assertTrue(names.toString(), names.contains(root + "Sin etiqueta/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg"))
-            assertTrue(names.toString(), names.contains(root + "Con etiqueta/Incidencias/INC-001 Lluvia (2026-11-03 a 2026-11-05)/20261103_F0002_INC-001-INICIO.jpg"))
+            assertTrue(names.toString(), names.contains(root + "con_sello/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg"))
+            assertTrue(names.toString(), names.contains(root + "sin_sello/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg"))
+            assertTrue(names.toString(), names.contains(root + "con_sello/Incidencias/INC-001 Lluvia (2026-11-03 a 2026-11-05)/20261103_F0002_INC-001-INICIO.jpg"))
             listOf("indice_fotos.csv", "incidencias.csv", "indice.xlsx", "puntos.kmz", "manifiesto.json", "LEEME_PARA_IA.md", "para_ia/F0001.jpg", "para_ia/F0002.jpg")
                 .forEach { assertTrue(it, names.contains(root + it)) }
             // copia para la IA: ≤ 1600 px y con los mismos metadatos
@@ -184,7 +184,7 @@ class GeoAndroidTest {
             assertEquals(-12.045667, ExifInterface(ia.absolutePath).latLong!![0], 1e-6)
             // manifiesto
             val man = kotlinx.serialization.json.Json.parseToJsonElement(String(z.getInputStream(z.getEntry(root + "manifiesto.json")).readBytes(), Charsets.UTF_8)) as kotlinx.serialization.json.JsonObject
-            assertEquals("1", man["schema_version"].toString())
+            assertEquals("2", man["schema_version"].toString())
             val fotos = man["fotos"] as kotlinx.serialization.json.JsonArray
             assertEquals(2, fotos.size)
             val f1 = fotos[0].toString()
@@ -199,7 +199,7 @@ class GeoAndroidTest {
             val kmzF = tmp.newFile("p.kmz"); kmzF.writeBytes(z.getInputStream(z.getEntry(root + "puntos.kmz")).readBytes())
             val kml = ZipFile(kmzF).use { k -> String(k.getInputStream(k.getEntry("doc.kml")).readBytes(), Charsets.UTF_8) }
             // los archivos van byte a byte (con metadatos)
-            val e = z.getEntry(root + "Sin etiqueta/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg")
+            val e = z.getEntry(root + "sin_sello/Fotos/02.01.03 Concreto en zapatas/20261103_F0001_02.01.03.jpg")
             assertTrue(z.getInputStream(e).readBytes().contentEquals(store.originalFile(edited).readBytes()))
             val csv = String(z.getInputStream(z.getEntry(root + "indice_fotos.csv")).readBytes(), Charsets.UTF_8)
             assertTrue(csv.startsWith("﻿N°;Archivo;Fecha y hora;Zona UTM"))

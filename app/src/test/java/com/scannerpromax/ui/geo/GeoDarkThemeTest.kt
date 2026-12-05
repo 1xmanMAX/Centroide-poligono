@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,8 +19,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import com.scannerpromax.BuildConfig
+import com.scannerpromax.geo.CompresionExport
+import com.scannerpromax.geo.ExportVariant
 import com.scannerpromax.geo.FaseIncidencia
+import com.scannerpromax.geo.TipoAlcance
 import com.scannerpromax.geo.GeoPhotoStore
 import com.scannerpromax.geo.Incidencia
 import com.scannerpromax.geo.Partida
@@ -217,6 +222,61 @@ class GeoDarkThemeTest {
     @Test fun pestanasDeEtiquetasLegiblesEnOscuro() = pestanas(dark = true)
 
     @Test fun pestanasDeEtiquetasLegiblesEnClaro() = pestanas(dark = false)
+
+    // ------------------------------------------------------------------ hoja «Exportar» y barra de selección
+
+    /** Color más frecuente (fondo) dentro del rectángulo del texto [t]. */
+    private fun fondoDe(bmp: Bitmap, t: String): Int {
+        val r = compose.onAllNodesWithText(t, substring = true)[0].fetchSemanticsNode().boundsInWindow
+        val x0 = r.left.toInt().coerceIn(0, bmp.width - 1); val x1 = r.right.toInt().coerceIn(x0 + 1, bmp.width)
+        val y0 = r.top.toInt().coerceIn(0, bmp.height - 1); val y1 = r.bottom.toInt().coerceIn(y0 + 1, bmp.height)
+        val px = IntArray((x1 - x0) * (y1 - y0)); bmp.getPixels(px, 0, x1 - x0, x0, y0, x1 - x0, y1 - y0)
+        return px.toList().groupingBy { it }.eachCount().maxBy { it.value }.key
+    }
+
+    /**
+     * La opción ELEGIDA del segmentado y de los chips se ve rellena (fondo de acento, contraste ≥ 3:1 con el fondo de las
+     * no elegidas: WCAG 1.4.11) y todos los textos se leen (≥ 4,5:1), en claro y en oscuro. Antes, en oscuro, la elegida
+     * parecía texto suelto sin borde y las demás con borde.
+     */
+    private fun hojaExportar(dark: Boolean) {
+        var acento = 0
+        val bmp = render(dark) {
+            acento = MaterialTheme.ui.accent.let { android.graphics.Color.argb(255, (it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
+            androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp)) {
+                ExportOpciones(
+                    haySeleccion = true, nSeleccion = 3, tipo = TipoAlcance.SELECCION, onTipo = {},
+                    periodos = listOf("p1" to "Noviembre 2026"), periodo = "p1", usarRango = false, rangoTxt = null, onPeriodo = {}, onRango = {},
+                    etiquetas = listOf("MovTierras"), etiquetasElegidas = emptySet(), onEtiqueta = {},
+                    resumen = "35 fotos · 0 incidencias", tamano = "~48 MB → ~9 MB",
+                    sello = ExportVariant.STAMPED, onSello = {}, calidad = CompresionExport.HD, onCalidad = {},
+                    masOpciones = false, onMasOpciones = {}, paraIa = true, onParaIa = {}, nombreZip = "Obra", onNombreZip = {},
+                )
+                SeleccionBar(n = 3, onCompartir = {}, onExportar = {}, onEtiquetar = {}, onFecha = {}, onCancelar = {})
+            }
+        }
+        val modo = if (dark) "oscuro" else "claro"
+        val textos = listOf(
+            "Qué exportar", "Seleccionadas (3)", "Todo", "Periodo", "Etiqueta", "35 fotos · 0 incidencias", "~48 MB → ~9 MB",
+            "Sello", "Con sello", "Sin sello", "Ambas", "Calidad", "HD", "Estándar", "Original", "2560 px · ideal para informes",
+            "Más opciones ▸", "3 seleccionadas", "Compartir (3)", "Exportar (3)", "Etiquetar (3)", "Fecha y hora",
+        )
+        val malos = textos.map { it to contrastOf(bmp, it) }.filter { it.second < 4.5 }
+        assertTrue("Contraste < 4,5:1 ($modo): " + malos.joinToString { "«${it.first}» %.2f".format(it.second) }, malos.isEmpty())
+        // elegida rellena de acento; las demás no: diferencia visible
+        for ((elegida, otra) in listOf("Con sello" to "Sin sello", "HD" to "Estándar", "Seleccionadas (3)" to "Todo")) {
+            val a = fondoDe(bmp, elegida); val b = fondoDe(bmp, otra)
+            assertEquals("«$elegida» rellena de acento ($modo)", acento, a)
+            val c = ratio(a, b)
+            assertTrue("«$elegida» vs «$otra» fondo %.2f:1 ($modo)".format(c), c >= 3.0)
+        }
+        // ningún texto de la hoja dice «etiqueta» refiriéndose al sello
+        compose.onAllNodesWithText("Con etiqueta", substring = true).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+    }
+
+    @Test fun hojaExportarSeleccionVisibleEnOscuro() = hojaExportar(dark = true)
+
+    @Test fun hojaExportarSeleccionVisibleEnClaro() = hojaExportar(dark = false)
 
     private companion object {
         val MaterialTheme_onBackgroundDark = Color(0xFFFFFFFF)
