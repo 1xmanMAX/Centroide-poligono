@@ -597,3 +597,31 @@ Petición: «Mejora la UI de exportar y añade la opción de exportar las imáge
 - Verificado: testDebugUnitTest assembleDebug → 837 tests, 11 omitidos, 0 fallos. Sin cambios en gradle.properties ni versionCode.
 
 - 2026-12-05: libre-geoexport integrado; Libre 1.13.0 (versionCode 15) entregado. 837 tests, 11 omitidos, 0 fallos. Hoja Exportar nueva, exportar/compartir seleccionadas, carpetas con_sello/sin_sello (manifiesto v2).
+
+## 2026-12-05: TEMAS — modo y color de acento elegibles (rama `libre-temas`, agente, pendiente de integrar en libre)
+Petición: «Añade la función de temas: en vez de que todo sea morado, que pueda ser cambiado por el usuario en cualquier
+momento y que luzca bien de día y de noche». Notas: /tmp/claude-0/bench/notes_temas.md.
+- **Ajustes › Apariencia** (grupo nuevo arriba del todo, fila «Tema y color · Sistema · Azul»; ui/settings/AppearanceSection.kt):
+  vista previa en vivo (barra, chips, tarjeta, interruptor, botón), **Modo** Sistema | Claro | Oscuro (segmentado),
+  **Color de acento** con muestras circulares y ✓ (Dinámico —solo Android 12+—, Azul, Verde obra, Naranja seguridad, Rojo,
+  Turquesa, Grafito, Morado) y **Negro puro (AMOLED)**. Se aplica al instante (MainActivity/ScanForResultActivity leen los
+  ajustes de DataStore como estado; las barras del sistema cambian de iconos claros/oscuros con el modo).
+- **Paletas** (ui/theme/Palettes.kt): esquemas claro y oscuro completos (primary, onPrimary, contenedores, secondary,
+  tertiary, inversePrimary) GENERADOS con material-color-utilities (materialyoucolor 3.1, HCT) desde la semilla, tonos M3
+  (claro primary T44 / oscuro T80, onPrimary T100 / T20). Script: /tmp/claude-0/bench/temas/gen2.py. Por defecto **Azul**.
+  Neutros comunes (Color.kt): claro #F2F2F7/blanco; oscuro nuevo #131316/#1F1F23; AMOLED #000/#121214; pantallas de foto
+  (ForcedDarkTheme: cámara, editor, visor) #000/#1C1C1E con el acento oscuro de la paleta (LocalDarkAccent).
+- Prefs: `accent_palette` (nombre del enum) y `pure_black`; el antiguo `dynamic_color=true` migra a Dinámico.
+- Colores fijos sustituidos: texto/iconos blancos sobre el acento → onAccent (Listo del editor, Editar del visor, ✓ de
+  selección de Revisión, icono de permiso de cámara, IconTile con el acento); acción de las barras de aviso (antes #9D97FF
+  morado) → inversePrimary; colorAccent de la ventana #0064D2; fondo de ventana oscuro #131316. Se mantienen fijos los
+  colores con significado (rojo de error, verde/ámbar/rojo del GPS, amarillo de la cámara, sello, mapa, iconos de categoría
+  de Ajustes) y el icono de la app.
+- Tests: ui/theme/ThemePalettesTest (WCAG ≥ 4,5:1 por paleta × claro/oscuro/negro puro en onPrimary/primary,
+  onSurface/surface, onSurfaceVariant/surface, onPrimaryContainer/primaryContainer y más; pantallas de foto),
+  ThemePersistenceTest (DataStore + migración), ui/settings/AppearanceSettingsTest (tocar muestra/modo cambia el tema al
+  instante), GeoDarkThemeTest ampliado (hoja Exportar, pestañas y botón Escanear rellenos con el acento de CADA paleta).
+  Capturas: screenshots/ThemesScreenshotTest (-Pscreenshots=DIR).
+- Verificado: testDebugUnitTest assembleDebug → 851 tests (837 + 14 nuevos), 11 omitidos, 0 fallos. Capturas (14, Apariencia
+  e Inicio en azul/naranja/verde/grafito/morado, claro/oscuro/AMOLED): /tmp/claude-0/-home-user/fd1fa83a-ce0b-5e57-90bd-06b9887dce8c/scratchpad/temas/.
+  Sin cambios en gradle.properties ni versionCode. Sin probar en dispositivo real (Material You real, barras del sistema).

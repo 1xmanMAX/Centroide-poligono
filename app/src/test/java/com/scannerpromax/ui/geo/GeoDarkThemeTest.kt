@@ -31,6 +31,7 @@ import com.scannerpromax.geo.Partida
 import com.scannerpromax.geo.TipoIncidencia
 import com.scannerpromax.ui.home.HomeActionBar
 import com.scannerpromax.ui.home.homeTakePhotoAction
+import com.scannerpromax.ui.theme.AccentPalette
 import com.scannerpromax.ui.theme.EscanerTheme
 import com.scannerpromax.ui.theme.LocalPerf
 import com.scannerpromax.ui.theme.PerfConfig
@@ -60,14 +61,29 @@ import kotlin.math.min
 class GeoDarkThemeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun render(dark: Boolean, content: @Composable () -> Unit): Bitmap {
-        compose.runOnUiThread { compose.activity.actionBar?.hide() }
-        compose.setContent {
-            CompositionLocalProvider(LocalPerf provides PerfConfig(reduceMotion = true)) {
-                EscanerTheme(darkTheme = dark, dynamicColor = false) {
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.ui.groupedBackground)) { content() }
+    /** Lo que se dibuja: se cambia sin volver a llamar a setContent (solo se puede una vez por test). */
+    private data class Escena(val dark: Boolean, val accent: AccentPalette, val pureBlack: Boolean, val content: @Composable () -> Unit)
+    private var escena: androidx.compose.runtime.MutableState<Escena>? = null
+
+    private fun render(dark: Boolean, accent: AccentPalette = AccentPalette.DEFAULT, pureBlack: Boolean = false, content: @Composable () -> Unit): Bitmap {
+        val nueva = Escena(dark, accent, pureBlack, content)
+        val st = escena
+        if (st == null) {
+            val s = androidx.compose.runtime.mutableStateOf(nueva).also { escena = it }
+            compose.runOnUiThread { compose.activity.actionBar?.hide() }
+            compose.setContent {
+                val e = s.value
+                CompositionLocalProvider(LocalPerf provides PerfConfig(reduceMotion = true)) {
+                    EscanerTheme(darkTheme = e.dark, accent = e.accent, pureBlack = e.pureBlack) {
+                        // key: cada escena con su propio estado (remember) desde cero
+                        androidx.compose.runtime.key(e) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.ui.groupedBackground)) { e.content() }
+                        }
+                    }
                 }
             }
+        } else {
+            compose.runOnUiThread { st.value = nueva }
         }
         compose.waitForIdle()
         val root = compose.activity.window.decorView
@@ -239,9 +255,9 @@ class GeoDarkThemeTest {
      * no elegidas: WCAG 1.4.11) y todos los textos se leen (≥ 4,5:1), en claro y en oscuro. Antes, en oscuro, la elegida
      * parecía texto suelto sin borde y las demás con borde.
      */
-    private fun hojaExportar(dark: Boolean) {
+    private fun hojaExportar(dark: Boolean, accent: AccentPalette = AccentPalette.DEFAULT, pureBlack: Boolean = false) {
         var acento = 0
-        val bmp = render(dark) {
+        val bmp = render(dark, accent, pureBlack) {
             acento = MaterialTheme.ui.accent.let { android.graphics.Color.argb(255, (it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
             androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp)) {
                 ExportOpciones(
@@ -255,7 +271,10 @@ class GeoDarkThemeTest {
                 SeleccionBar(n = 3, onCompartir = {}, onExportar = {}, onEtiquetar = {}, onFecha = {}, onCancelar = {})
             }
         }
-        val modo = if (dark) "oscuro" else "claro"
+        val modo = (if (dark) "oscuro" else "claro") + " · " + accent.label
+        // el relleno de la opción elegida es el acento de la PALETA elegida (no un color fijo)
+        val esperado = accent.roles(dark).primary
+        assertEquals("acento del tema ($modo)", android.graphics.Color.argb(255, (esperado.red * 255).toInt(), (esperado.green * 255).toInt(), (esperado.blue * 255).toInt()), acento)
         val textos = listOf(
             "Qué exportar", "Seleccionadas (3)", "Todo", "Periodo", "Etiqueta", "35 fotos · 0 incidencias", "~48 MB → ~9 MB",
             "Sello", "Con sello", "Sin sello", "Ambas", "Calidad", "HD", "Estándar", "Original", "2560 px · ideal para informes",
@@ -277,6 +296,37 @@ class GeoDarkThemeTest {
     @Test fun hojaExportarSeleccionVisibleEnOscuro() = hojaExportar(dark = true)
 
     @Test fun hojaExportarSeleccionVisibleEnClaro() = hojaExportar(dark = false)
+
+    // ------------------------------------------------------------------ temas: los componentes usan el acento elegido
+
+    /** Cada paleta, en claro y en oscuro (y negro puro): la hoja Exportar se rellena con SU acento y todo se lee. */
+    @Test fun hojaExportarConCadaPaleta() {
+        for (p in AccentPalette.fixed) {
+            hojaExportar(dark = false, accent = p)
+            hojaExportar(dark = true, accent = p, pureBlack = p == AccentPalette.NARANJA)
+        }
+    }
+
+    /** Formulario del lote (pestañas, chips, Normal/Problema) legible con paletas claras en oscuro y oscuras en claro. */
+    @Test fun formularioYPestanasConOtrasPaletas() {
+        for ((p, dark) in listOf(AccentPalette.NARANJA to true, AccentPalette.TURQUESA to true, AccentPalette.GRAFITO to false, AccentPalette.VERDE to false)) {
+            val bmp = render(dark, p) {
+                androidx.compose.foundation.layout.Column {
+                    PestanasEtiquetas(
+                        pestanas = listOf("MovTierras"), contadores = mapOf(null to 5, "MovTierras" to 3),
+                        seleccion = "MovTierras", onSelect = {}, onRenombrar = {}, onArchivar = {}, onNueva = {},
+                    )
+                    HomeActionBar(onPickImages = {}, onScan = {}, onTakePhoto = null)
+                }
+            }
+            val malos = listOf("Todo 5", "MovTierras 3", "Escanear").map { it to contrastOf(bmp, it) }.filter { it.second < 4.5 }
+            assertTrue("${p.label} ${if (dark) "oscuro" else "claro"}: " + malos.joinToString { "«${it.first}» %.2f".format(it.second) }, malos.isEmpty())
+            // la pestaña elegida y el botón Escanear van rellenos del acento de la paleta
+            val esperado = p.roles(dark).primary.let { android.graphics.Color.argb(255, (it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
+            assertEquals("pestaña elegida ${p.label}", esperado, fondoDe(bmp, "MovTierras 3"))
+            assertEquals("Escanear ${p.label}", esperado, fondoDe(bmp, "Escanear"))
+        }
+    }
 
     private companion object {
         val MaterialTheme_onBackgroundDark = Color(0xFFFFFFFF)
