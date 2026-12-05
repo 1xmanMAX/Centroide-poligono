@@ -48,8 +48,8 @@ android {
         if (esLibre) applicationIdSuffix = ".libre"
         minSdk = 24
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.14.0" + if (esLibre) "-libre" else ""
+        versionCode = 17
+        versionName = "1.15.0" + if (esLibre) "-libre" else ""
         resValue("string", "app_name", if (esLibre) "ESCÁNER PRO MAX Libre" else "ESCÁNER PRO MAX")
         buildConfigField("String", "CANAL", "\"$canal\"")
         buildConfigField("boolean", "LIBRE", esLibre.toString())
@@ -179,6 +179,8 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    // Bóveda: huella/cara (BIOMETRIC_STRONG) o PIN del teléfono con BiometricPrompt + CryptoObject del Keystore.
+    implementation("androidx.biometric:biometric:1.1.0")
 
     // Cámara
     val camerax = "1.4.1"

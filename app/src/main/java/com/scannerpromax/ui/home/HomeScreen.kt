@@ -78,6 +78,7 @@ import com.scannerpromax.ui.components.SearchField
 import com.scannerpromax.ui.components.Thumbnail
 import com.scannerpromax.ui.theme.LocalPerf
 import com.scannerpromax.ui.theme.ui
+import com.scannerpromax.ui.vault.findFragmentActivity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import kotlinx.coroutines.CancellationException
@@ -109,12 +110,14 @@ fun HomeScreen(
     onTakePhoto: (() -> Unit)? = null,
     /** Abrir la carpeta de un proyecto de Foto GPS (sección «Obras»; solo canal libre). */
     onOpenObra: ((String) -> Unit)? = null,
+    /** Abrir la Bóveda (documentos esenciales cifrados). null = sin entrada. */
+    onVault: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    val documents by container.documents.documents.collectAsStateWithLifecycle()
+    val documents by container.documents.listed.collectAsStateWithLifecycle()
     // Carpetas de obra (Foto GPS, solo canal libre): encima de los documentos
     val obras = if (onOpenObra != null) {
         val geo = container.geoPhotos
@@ -133,6 +136,7 @@ fun HomeScreen(
     var gridMode by rememberSaveable { mutableStateOf(true) }
     var renameTarget by remember { mutableStateOf<Document?>(null) }
     var deleteTarget by remember { mutableStateOf<Document?>(null) }
+    var vaultTarget by remember { mutableStateOf<Document?>(null) }
 
     // Tarea larga en curso (compartir PDF / duplicar) con su progreso.
     var busyMessage by remember { mutableStateOf<String?>(null) }
@@ -164,13 +168,7 @@ fun HomeScreen(
             inFolder
         } else {
             delay(SEARCH_DEBOUNCE_MS)
-            withContext(Dispatchers.Default) {
-                inFolder.filter { d ->
-                    d.title.contains(q, ignoreCase = true) ||
-                        com.scannerpromax.ai.jev.JevCapture.folderLabel(d.category)?.contains(q, ignoreCase = true) == true ||
-                        d.pages.any { p -> (p.ocrEditedText ?: p.ocrText)?.contains(q, ignoreCase = true) == true }
-                }
-            }
+            withContext(Dispatchers.Default) { homeSearch(inFolder, q) }
         }
         filtered = result
     }
@@ -215,6 +213,7 @@ fun HomeScreen(
             }
         },
         onDelete = { deleteTarget = doc },
+        onMoveToVault = if (onVault != null) { { vaultTarget = doc } } else null,
     )
 
     Box(Modifier.fillMaxSize()) {
@@ -249,6 +248,7 @@ fun HomeScreen(
             obras = obras,
             onOpenObra = onOpenObra,
             onNewObra = { newObra = true },
+            onVault = onVault,
         )
         ProgressHud(
             visible = busyMessage != null,
@@ -279,6 +279,39 @@ fun HomeScreen(
             initial = doc.title,
             onConfirm = { name -> scope.launch { runCatching { container.documents.rename(doc.id, name) } } },
             onDismiss = { renameTarget = null },
+        )
+    }
+    vaultTarget?.let { doc ->
+        ConfirmDialog(
+            title = "¿Mover a la Bóveda?",
+            message = "«${doc.title}» se cifrará en la Bóveda y se borrará de la lista de documentos (también sus " +
+                "miniaturas y copias temporales). Solo se abrirá con tu huella o el PIN del teléfono.",
+            confirmLabel = "Mover",
+            icon = AppIcons.Lock,
+            onConfirm = {
+                val vault = container.vault
+                if (vault.store.state.value == com.scannerpromax.vault.VaultState.NOT_CREATED) {
+                    scope.launch { snackbar.showSnackbar("Primero crea tu Bóveda") }
+                    onVault?.invoke()
+                } else runBusy("Cifrando en la Bóveda…") {
+                    val act = context.findFragmentActivity() ?: throw IllegalStateException("Sin actividad")
+                    try {
+                        com.scannerpromax.ui.vault.unlockVault(act, vault)
+                    } catch (_: com.scannerpromax.ui.vault.VaultAuthCancelled) {
+                        return@runBusy
+                    } catch (_: com.scannerpromax.vault.VaultKeyInvalidatedException) {
+                        throw java.io.IOException("La clave de la Bóveda dejó de ser válida: ábrela para recuperarla")
+                    }
+                    try {
+                        vault.moveToVault(doc.id)
+                    } finally {
+                        // Desde Inicio: con «Inmediato» se vuelve a bloquear en el acto.
+                        vault.onLeftVault()
+                    }
+                    snackbar.showSnackbar("«${doc.title}» está ahora en la Bóveda")
+                }
+            },
+            onDismiss = { vaultTarget = null },
         )
     }
     deleteTarget?.let { doc ->
@@ -332,6 +365,7 @@ internal fun HomeContent(
     obras: List<com.scannerpromax.ui.geo.ObraCard> = emptyList(),
     onOpenObra: ((String) -> Unit)? = null,
     onNewObra: () -> Unit = {},
+    onVault: (() -> Unit)? = null,
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
@@ -341,7 +375,7 @@ internal fun HomeContent(
     val totalPages = remember(documents) { documents.sumOf { it.pages.size } }
     val searching = query.isNotBlank()
 
-    val menuGroups = homeMenuGroups(gridMode, onToggleGrid, onPickImages, onCompressPdf, onSettings, onAlbums, onGeoPhoto)
+    val menuGroups = homeMenuGroups(gridMode, onToggleGrid, onPickImages, onCompressPdf, onSettings, onAlbums, onGeoPhoto, onVault)
 
     Box(
         Modifier
@@ -380,6 +414,10 @@ internal fun HomeContent(
             }
             if (folders.isNotEmpty()) fullItem("folders") {
                 FolderChips(folders, folder, onFolderChange, Modifier.padding(top = 12.dp))
+            }
+            // Bóveda: carpeta con candado (sus documentos nunca salen en la lista ni en la búsqueda)
+            if (onVault != null && !searching) fullItem("vault") {
+                VaultEntry(onVault, Modifier.padding(top = 14.dp))
             }
             // Obras (Foto GPS): carpetas con el nombre grande; al buscar, solo las que coinciden
             val obrasShown = if (searching) obras.filter { it.nombre.contains(query.trim(), ignoreCase = true) } else obras
@@ -537,6 +575,7 @@ internal fun homeMenuGroups(
     onSettings: () -> Unit,
     onAlbums: () -> Unit = {},
     onGeoPhoto: (() -> Unit)? = null,
+    onVault: (() -> Unit)? = null,
 ): List<List<MoreMenuItem>> = listOf(
     listOf(
         if (gridMode) MoreMenuItem("Ver como lista", AppIcons.List, onClick = onToggleGrid)
@@ -546,7 +585,10 @@ internal fun homeMenuGroups(
         MoreMenuItem("Importar fotos", AppIcons.ImportPhotos, onClick = onPickImages),
         MoreMenuItem("Comprimir PDF", AppIcons.Compress, onClick = onCompressPdf),
         MoreMenuItem("Álbum / Diseño libre", AppIcons.Grid, onClick = onAlbums),
-    ) + listOfNotNull(onGeoPhoto?.let { MoreMenuItem("Foto GPS (obras)", AppIcons.Camera, onClick = it) }),
+    ) + listOfNotNull(
+        onGeoPhoto?.let { MoreMenuItem("Foto GPS (obras)", AppIcons.Camera, onClick = it) },
+        onVault?.let { MoreMenuItem("Bóveda", AppIcons.Lock, onClick = it) },
+    ),
     listOf(MoreMenuItem("Ajustes", AppIcons.Settings, onClick = onSettings)),
 )
 
@@ -612,4 +654,47 @@ private const val SEARCH_DEBOUNCE_MS = 150L
 
 private fun LazyGridScope.fullItem(key: String, content: @Composable () -> Unit) {
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
+}
+
+/** Entrada de la Bóveda en Inicio: fila tipo carpeta con candado. */
+@Composable
+private fun VaultEntry(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .background(ui.card)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .background(ui.accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("Bóveda", style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = ui.label)
+            Text(
+                "DNI y documentos esenciales · cifrados, con tu huella",
+                style = MaterialTheme.typography.bodySmall,
+                color = ui.secondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(AppIcons.Chevron, contentDescription = null, tint = ui.tertiaryLabel, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** Búsqueda de Inicio por título, carpeta y texto reconocido (sobre la lista visible: nunca incluye la Bóveda). */
+internal fun homeSearch(docs: List<Document>, q: String): List<Document> = docs.filter { d ->
+    d.title.contains(q, ignoreCase = true) ||
+        com.scannerpromax.ai.jev.JevCapture.folderLabel(d.category)?.contains(q, ignoreCase = true) == true ||
+        d.pages.any { p -> (p.ocrEditedText ?: p.ocrText)?.contains(q, ignoreCase = true) == true }
 }

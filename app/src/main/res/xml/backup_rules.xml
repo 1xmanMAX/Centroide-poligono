@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copia de seguridad automática (Android 6–11): todo salvo las claves de API de la IA en la nube (cifradas con el
-     Keystore de ESTE teléfono: en otro no servirían y no deben salir del dispositivo). -->
+     Keystore de ESTE teléfono: en otro no servirían y no deben salir del dispositivo) y la BÓVEDA (documentos esenciales
+     cifrados con una clave del Keystore de este teléfono: nunca salen del dispositivo, ni siquiera cifrados). -->
 <full-backup-content>
     <exclude domain="sharedpref" path="cloud_secrets.xml" />
     <!-- Foto GPS: caché de teselas de OpenStreetMap (se vuelve a descargar si hace falta) -->
     <exclude domain="file" path="geofoto/tiles/" />
+    <!-- Bóveda: documentos cifrados, claves envueltas e índice; y restos de «Sacar de la Bóveda» -->
+    <exclude domain="file" path="vault/" />
+    <exclude domain="file" path="vault_restore/" />
 </full-backup-content>

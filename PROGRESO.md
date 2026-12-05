@@ -633,3 +633,77 @@ momento y que luzca bien de día y de noche». Notas: /tmp/claude-0/bench/notes_
 - Documentos esenciales cifrados (AES-GCM, clave en Keystore con autenticación), BiometricPrompt, FLAG_SECURE, fuera de backups y de PinDesk.
 - Agente en worktree, rama `libre-boveda` (desde libre a60da1d). Notas: /tmp/claude-0/bench/notes_boveda.md.
 - Al terminar: merge en libre, versionCode 17 / 1.15.0, APK libre firmado.
+## 2026-12-05: BÓVEDA — documentos esenciales cifrados con huella (rama `libre-boveda`, agente, pendiente de integrar en libre)
+Petición: «Añádele una función que permita separar mis cosas esenciales, como mi DNI y otros documentos, asegurados, y
+entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/claude-0/bench/notes_boveda.md.
+- **Acceso**: fila «Bóveda» con candado en Inicio (encima de Obras/Recientes; oculta al buscar) y en el menú •••; Ajustes ›
+  Privacidad › Bóveda. Al entrar pide BiometricPrompt (BIOMETRIC_STRONG, o + DEVICE_CREDENTIAL si «Permitir el PIN del
+  teléfono»). Sin bloqueo seguro (o «solo huella» sin huellas) lo explica y ofrece «Abrir ajustes de seguridad»; nunca abre
+  sin protección. Bloqueo: al pasar a segundo plano (MainActivity.onStop; no durante la huella ni el selector de «Exportar
+  PDF»), por inactividad (Inmediato = al salir de la Bóveda o 30 s sin tocar; 1 min; 5 min; reloj en VaultManager) y con
+  «Bloquear». Al bloquear: DEK a ceros, lista/miniaturas fuera de memoria, cacheDir/vault_tmp borrado.
+- **Pantallas** (ui/vault/VaultScreen.kt, ruta `vault?settings=`): crear (explicación, «Permitir el PIN», clave de
+  recuperación generada con «Copiar» marcado como sensible y «La he guardado», o «Crear sin clave» con aviso), bloqueada
+  (Desbloquear, «Usar la clave de recuperación»), lista en cuadrícula con miniaturas descifradas EN MEMORIA, categorías
+  DNI/Pasaporte/Licencia/Títulos/Contratos/Salud/Otros (sugerida por modo y nombre), menú por documento: Ver (visor con
+  páginas y zoom), Renombrar, Categoría, Compartir PDF (aviso «sin cifrar»), Exportar PDF (aviso + selector del sistema),
+  Sacar de la Bóveda, Eliminar. Barra: «Escanear DNI» y «Escanear». Ajustes › Bóveda: bloqueo automático, Permitir el PIN
+  (re-envuelve la DEK con una clave nueva), clave de recuperación (crear nueva / quitar), Restablecer (doble confirmación,
+  la segunda escribiendo BORRAR). FLAG_SECURE en toda la Bóveda y en cámara/revisión/editor/exportar de un escaneo que va
+  a ella (sin capturas; Recientes en negro).
+- **Mover a la Bóveda** (menú de cada documento en Inicio; no hay selección múltiple en la app): renderiza procesados y
+  miniaturas, cifra TODA la carpeta (doc.json, originales, procesados, miniaturas, OCR, capas, Jev…) y solo después la borra
+  sobrescribiendo (SecureDelete) + caché de Coil (memoria y disco) + PDF/imágenes compartidos antes con ese nombre.
+  **Sacar** hace lo inverso (descifra a files/vault_restore, renombra a documents/ID y lo adopta; restos borrados al iniciar).
+- **Escanear dentro**: crea un documento OCULTO (marca `.vault_pending`; DocumentRepository.listed / getForIntegration lo
+  excluyen) y abre la cámara (modo DNI o Documento). Al volver de la revisión va a la Bóveda, que lo cifra y lo borra; si
+  estaba bloqueada, se cifra al desbloquear (los vacíos se descartan). Pasa por el flujo normal (cámara, DNI, editor) porque
+  el procesado necesita archivos: esos intermedios se borran al cifrar.
+- **Privacidad**: Inicio, búsqueda y selector de fondos del álbum usan `listed`; ScanForResultActivity (Adjuntar, EDIT de
+  PinDesk) usa `getForIntegration`; FileProvider no expone files/vault; backup_rules y data_extraction_rules excluyen
+  `vault/` y `vault_restore/` (nube y transferencia). Sin widgets ni accesos directos en la app.
+- Código: vault/VaultCrypto.kt, RecoveryKey.kt, KeyPolicy.kt, KeystoreMasterKey.kt, VaultStore.kt, VaultMover.kt,
+  VaultManager.kt, VaultModels.kt, SecureDelete.kt; data/VaultVisibility.kt; ui/vault/VaultScreen.kt, VaultAuth.kt,
+  VaultActions.kt. Dependencia nueva: androidx.biometric 1.1.0; MainActivity pasa a FragmentActivity.
+- Tests (36 nuevos, vault/*Test): cifrado por bloques (tamaños límite), integridad GCM (bit alterado, truncado en límite de
+  bloque, alargado, bloques reordenados, otro contexto/clave), PBKDF2 contra RFC 7914 y el JDK, envoltura de la DEK con la
+  recuperación, crear/bloquear/desbloquear con clave en memoria (inyectada como Cipher), nombres/OCR no en claro en disco,
+  temporal borrado al bloquear, inactividad 1/5 min/inmediato, recuperación + nueva clave (la vieja ya no abre), mover
+  borra original y miniaturas, sacar devuelve los mismos bytes, pendientes cifrados/vacíos descartados, lista/búsqueda/
+  integración sin la Bóveda, reglas de backup, política de claves por API.
+
+### Diseño de seguridad de la Bóveda
+- **Cripto**: DEK aleatoria AES-256 (solo en memoria mientras está abierta). Archivos: AES-256-GCM por bloques de 64 KiB
+  (tipo STREAM: nonce = prefijo aleatorio de 64 bits ‖ contador; AAD = cabecera ‖ contexto «item:ID/blob:X» ‖ contador ‖
+  último), así no se pueden alterar, truncar, reordenar ni intercambiar blobs. Índice (títulos, categorías, rutas) cifrado;
+  blobs con nombres aleatorios.
+- **Clave maestra**: AES-256-GCM del Android Keystore (StrongBox si existe), `setUserAuthenticationRequired(true)`; envuelve
+  la DEK (keys.json = IV ‖ DEK cifrada, AAD fija). Política (KeyPolicy): por uso con CryptoObject siempre que se puede
+  (solo huella en cualquier API; huella o PIN en Android 11+ con `setUserAuthenticationParameters(0, STRONG|CREDENTIAL)`);
+  Android 7-10 con PIN: ventana de 15 s (el Keystore no admite PIN por uso) y la clave se usa en el acto.
+  `setInvalidatedByBiometricEnrollment`: true en «solo huella» (quien sepa el PIN no puede añadir su huella y entrar), false
+  con PIN permitido (el PIN ya abre: invalidar solo arriesgaría los datos).
+- **Recuperación**: clave de 24 símbolos Crockford (120 bits) GENERADA por la app; PBKDF2-HMAC-SHA256 (120 000 iteraciones,
+  sal de 16 B) → AES-256-GCM que envuelve la misma DEK. Si la clave del Keystore se invalida (KeyPermanentlyInvalidated:
+  huella nueva en «solo huella», bloqueo quitado o cambiado en algunos equipos, restablecimiento) se muestra un aviso claro y
+  se abre con la clave de recuperación; luego se crea otra clave del Keystore y se re-envuelve la DEK. Sin clave de
+  recuperación (se avisa al crear y al quitarla) esos datos se pierden: solo queda «Restablecer».
+- **Modelo de amenazas**: protege frente a quien coge el teléfono desbloqueado (pide huella/PIN), copias de seguridad
+  (excluida), otras apps (almacenamiento privado + FileProvider sin la carpeta), capturas/Recientes (FLAG_SECURE), y robo
+  del almacenamiento (cifrado con clave atada al hardware y a la autenticación).
+- **Limitaciones**: root/malware con privilegios puede leer la memoria del proceso mientras está abierta o enganchar la
+  app; un servicio de accesibilidad malicioso puede leer la pantalla (FLAG_SECURE no lo impide) o la clave de recuperación
+  al mostrarse; quien conozca el PIN abre la Bóveda si se permite el PIN; la JVM no garantiza borrar copias de la DEK
+  (SecretKeySpec, GC); en flash el borrado seguro es «mejor esfuerzo» (la FBE de Android protege los bloques huérfanos); lo
+  compartido o exportado sale SIN cifrar (con aviso); el PDF temporal de «Compartir» se conserva 3 min tras salir para que la
+  otra app lo lea (y se borra al iniciar); PdfBox puede usar cacheDir/pdfbox al generar el PDF (se vacía al iniciar);
+  mientras se escanea dentro, las páginas pasan por el disco sin cifrar hasta guardarse (pantallas con FLAG_SECURE, ocultas).
+- **Si se pierde la huella o el PIN**: con PIN permitido, el PIN del teléfono sigue abriendo (y viceversa). Si el usuario
+  cambia el PIN, la clave sigue valiendo en la mayoría de equipos; si Android la invalida (o al quitar el bloqueo de
+  pantalla), hace falta la clave de recuperación. Sin ella, no hay forma de recuperar los documentos (por diseño: nadie,
+  ni la app, tiene otra copia de la DEK). Desinstalar la app o borrar sus datos borra la Bóveda (no va en las copias).
+- Verificado: testDebugUnitTest assembleDebug → 887 tests (851 + 36), 11 omitidos, 0 fallos (PlayPolicyTest incluido). Sin cambios en gradle.properties ni versionCode.
+- Pendiente: probar en móvil real (BiometricPrompt con CryptoObject en API 30+, ventana en API 24-29, StrongBox, onStop
+  durante el PIN en API < 30, invalidación al añadir huella).
+
+- 2026-12-05: libre-boveda integrado; Libre 1.15.0 (versionCode 17) entregado. 887 tests, 11 omitidos, 0 fallos. Bóveda cifrada con huella/PIN y clave de recuperación.

@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: copia en la nube y transferencia entre dispositivos sin las claves de API de la IA en la nube. -->
+<!-- Android 12+: copia en la nube y transferencia entre dispositivos sin las claves de API de la IA en la nube ni la
+     BÓVEDA (cifrada con una clave del Keystore de este teléfono: no sale del dispositivo). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="cloud_secrets.xml" />
         <exclude domain="file" path="geofoto/tiles/" />
+        <exclude domain="file" path="vault/" />
+        <exclude domain="file" path="vault_restore/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="cloud_secrets.xml" />
+        <exclude domain="file" path="vault/" />
+        <exclude domain="file" path="vault_restore/" />
     </device-transfer>
 </data-extraction-rules>

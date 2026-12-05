@@ -54,6 +54,8 @@ class DocumentActions(
     val onDuplicate: (() -> Unit)? = null,
     val onSharePdf: (() -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
+    /** «Mover a la Bóveda»: lo cifra y borra la copia sin cifrar. */
+    val onMoveToVault: (() -> Unit)? = null,
 )
 
 /** Grupos del menú contextual (Renombrar, Duplicar, Compartir PDF | Eliminar). */
@@ -63,8 +65,9 @@ private fun DocumentActions.menuGroups(): List<List<MoreMenuItem>> = listOf(
         onDuplicate?.let { MoreMenuItem("Duplicar", AppIcons.Duplicate, onClick = it) },
         onSharePdf?.let { MoreMenuItem("Compartir PDF", AppIcons.Share, onClick = it) },
     ),
+    listOfNotNull(onMoveToVault?.let { MoreMenuItem("Mover a la Bóveda", AppIcons.Lock, onClick = it) }),
     listOfNotNull(onDelete?.let { MoreMenuItem("Eliminar", AppIcons.Trash, destructive = true, onClick = it) }),
-)
+).filter { it.isNotEmpty() }
 
 /** Posición de una fila dentro del grupo de la vista de lista (para redondear solo los extremos). */
 enum class ListPosition { Single, First, Middle, Last }

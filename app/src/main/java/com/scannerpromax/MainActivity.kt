@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -29,7 +28,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+/** FragmentActivity (y no ComponentActivity): BiometricPrompt de la Bóveda la necesita. */
+class MainActivity : androidx.fragment.app.FragmentActivity() {
     /** PDF recibido de otra app (compartir / abrir con) para comprimir. */
     private val incomingPdf = MutableStateFlow<Uri?>(null)
 
@@ -81,6 +81,8 @@ class MainActivity : ComponentActivity() {
         // Al pasar a segundo plano: escribir ya los doc.json con cambios diferidos (OCR, miniaturas) por si el
         // sistema mata el proceso.
         val app = application as ScannerApp
+        // Bóveda: se bloquea al salir de la app (salvo durante la huella/PIN o el selector de «Exportar PDF»).
+        if (app.ready.value && !isChangingConfigurations) runCatching { app.container.vault.onAppBackground() }
         if (app.ready.value) {
             lifecycleScope.launch(Dispatchers.IO + NonCancellable) {
                 runCatching { app.container.documents.flushPendingWrites() }

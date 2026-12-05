@@ -94,6 +94,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAiModels: () -> Unit = {},
     onOpenCloudAi: () -> Unit = {},
+    /** Ajustes › Bóveda (tiempo de bloqueo, PIN, clave de recuperación, restablecer). */
+    onOpenVault: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -111,6 +113,7 @@ fun SettingsScreen(
         onBack = onBack,
         onOpenAiModels = onOpenAiModels,
         onOpenCloudAi = onOpenCloudAi,
+        onOpenVault = onOpenVault,
     )
 }
 
@@ -126,6 +129,7 @@ internal fun SettingsContent(
     initialPage: SettingsPage = SettingsPage.MAIN,
     /** Diagnóstico de Ajustes › Rendimiento (procesador, núcleos, hilos, aceleradores, tiempos de la última página). */
     perfInfo: () -> List<Pair<String, String>> = { emptyList() },
+    onOpenVault: (() -> Unit)? = null,
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
@@ -250,6 +254,17 @@ internal fun SettingsContent(
                             iconTint = SystemTeal,
                             value = "Opcional",
                             onClick = onOpenCloudAi,
+                        )
+                    }
+                }
+                if (onOpenVault != null) InsetGroup(header = "Privacidad") {
+                    item {
+                        NavigationRow(
+                            "Bóveda",
+                            icon = AppIcons.Lock,
+                            iconTint = SystemBlue,
+                            value = "Huella o PIN",
+                            onClick = onOpenVault,
                         )
                     }
                 }

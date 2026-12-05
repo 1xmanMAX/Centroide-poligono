@@ -276,7 +276,7 @@ private fun AppPagePicker(container: AppContainer, onDismiss: () -> Unit, onPick
     val ui = MaterialTheme.ui
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val docs by container.documents.documents.collectAsStateWithLifecycle()
+    val docs by container.documents.listed.collectAsStateWithLifecycle()
     var doc by remember { mutableStateOf<Document?>(null) }
     FullDialog(title = doc?.title ?: "Elige un documento", onDismiss = { if (doc != null) doc = null else onDismiss() }) {
         val d = doc
