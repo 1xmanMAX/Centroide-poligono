@@ -539,3 +539,25 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
     db.json antiguo, lógica pura. Verificado: testDebugUnitTest assembleDebug → 797 tests, 11 omitidos, 0 fallos; APK debug compila.
 
 - 2026-12-04: libre-geofecha integrado; Libre 1.11.0 (versionCode 12) entregado. 797 tests, 11 omitidos, 0 fallos. Editar fecha y hora (individual/bloque) con fecha real en XMP/manifiesto; corregido GPS timestamp EXIF.
+
+## 2026-12-05: Foto GPS — galería tipo Telegram, etiquetas, visor tipo Samsung, cámara sencilla (rama `libre-geomenu`, agente)
+- **Galería de la obra**: menú ⋮ (Exportar ZIP, Incidencias, Configurar proyecto, Filtrar, Etiquetas…) con iconos; «Últimos lotes»
+  quitado (los datos del lote siguen en el visor › Datos del lote); filtros extra plegables (AnimatedVisibility, ocultos por defecto)
+  con indicador de filtro activo; cuadrícula densa cuadrada (huecos 1–2 px), 3–9 columnas (defecto 4, pellizco, recordado), más
+  reciente primero, cabeceras de mes fijas, botón ▲▼; miniaturas 256 px en caché (geo/GeoThumbs.kt).
+- **Etiquetas de una palabra por proyecto** (geo/GeoEtiquetas.kt): normalizar/validar/sin duplicados (mayúsculas y tildes),
+  db.json compatible, XMP/manifiesto (`etiquetas[]`)/CSV/XLSX/LEEME; pestañas «Todo» + una por etiqueta activa con contadores
+  (recordada por proyecto); elegir en el lote (última preseleccionada, «+ Nueva»), en el visor y «Etiquetar (n)» en selección
+  múltiple; pantalla «Etiquetas…» (renombrar/archivar/reordenar/eliminar, «Crear etiquetas desde partidas»).
+- **Visor** (ui/geo/GeoVisor.kt): fondo negro, HorizontalPager en el mismo orden/filtro de la cuadrícula, zoom con subsampling
+  (bloquea paginado y panel), toque = barras, deslizar arriba = panel de detalles con guardado inmediato (fecha + editar/restaurar,
+  descripción, etiquetas, partida, periodo, Normal/Problema e incidencia, ubicación con minimapa y «Abrir en Mapas», datos EXIF,
+  formato/encuadre, con/sin sello, Compartir/Eliminar/Volver a estampar). Las ediciones del panel no tocan original.jpg.
+- **Cámara sencilla**: ✕, nombre, flash auto/on/off, punto GPS ±m, zoom, miniatura de la última (revisar/deshacer), disparador,
+  «Siguiente (n)» solo si n>0, botón cámara del teléfono. Quitados chips Calidad/Noche/Sello, aviso de giro, Normal/Problema.
+  Ajustes › Foto GPS › opciones avanzadas: forzar noche, ver sello en cámara (apagados). «Problema» se marca en el lote o el visor.
+- **Cámara del teléfono** (ui/geo/GeoNativeCapture.kt + CaptureMerge.ingestaNativa): EXTRA_OUTPUT por FileProvider, original sin
+  recomprimir, GPS del EXIF si es válido y reciente (≤10 min) o el mejor fix de la app; manifiesto `camara: nativa/app`,
+  `origen_gps: camara/app/ninguno`; sobrevive a la muerte del proceso.
+- Tests nuevos: GeoEtiquetasTest, GeoGaleriaTest, GeoEtiquetasStoreTest (Robolectric), GeoDarkThemeTest ampliado.
+- Verificado: testDebugUnitTest assembleDebug → 825 tests, 11 omitidos, 0 fallos; APK debug compila. Sin cambios en gradle.properties ni versionCode.

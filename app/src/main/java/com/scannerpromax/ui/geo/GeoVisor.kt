@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -163,9 +164,10 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
             scope.launch { panel.animateTo(if (abrir) 1f else 0f) }
         }
         val arrastre = rememberDraggableState { d -> scope.launch { panel.snapTo((panel.value - d / altoPanel).coerceIn(0f, 1f)) } }
-        // foto: ocupa la pantalla y sube al abrir el panel
+        // foto: ocupa la pantalla y sube al abrir el panel (se desplaza, no cambia de tamaño: no se vuelve a decodificar)
         Box(
-            Modifier.fillMaxWidth().height(with(density) { (alto - altoPanel * panel.value).toDp() })
+            Modifier.fillMaxSize()
+                .graphicsLayer { translationY = -altoPanel * panel.value / 2f }
                 .draggable(arrastre, Orientation.Vertical, enabled = !zoomed, onDragStopped = { soltar(it) }),
         ) {
             HorizontalPager(
