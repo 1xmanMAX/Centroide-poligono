@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
             val settings = settingsFlow.collectAsStateWithLifecycle(initialValue = initial).value
             val ready by app.ready.collectAsStateWithLifecycle()
             CompositionLocalProvider(LocalPerf provides perf) {
-                EscanerTheme(darkTheme = settings.darkTheme, dynamicColor = settings.dynamicColor) {
+                EscanerTheme(darkTheme = settings.darkTheme, accent = settings.accent, pureBlack = settings.pureBlack) {
                     if (ready) {
                         AppNavHost(container = container, incomingPdf = incomingPdf, incomingImages = incomingImages)
                         CrashReportDialog()

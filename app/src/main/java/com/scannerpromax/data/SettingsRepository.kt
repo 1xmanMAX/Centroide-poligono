@@ -12,6 +12,7 @@ import com.scannerpromax.domain.ExportQuality
 import com.scannerpromax.domain.FilterType
 import com.scannerpromax.domain.PageSize
 import com.scannerpromax.domain.PdfTextMode
+import com.scannerpromax.ui.theme.AccentPalette
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,7 +53,8 @@ class SettingsRepository(private val context: Context) {
                 true -> THEME_DARK
                 false -> THEME_LIGHT
             }
-            prefs[Keys.DYNAMIC_COLOR] = updated.dynamicColor
+            prefs[Keys.ACCENT] = updated.accent.name
+            prefs[Keys.PURE_BLACK] = updated.pureBlack
             prefs[Keys.USE_SYSTEM_CAMERA] = updated.useSystemCamera
             prefs[Keys.AI_WIFI_ONLY] = updated.aiWifiOnly
             prefs[Keys.CLOUD_WIFI_ONLY] = updated.cloudWifiOnly
@@ -69,7 +71,8 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    private fun Preferences.toSettings(): AppSettings {
+    /** Lectura de las preferencias (internal para los tests de migración). */
+    internal fun Preferences.toSettings(): AppSettings {
         val d = AppSettings()
         // Migración: antes solo existía "searchable_pdf" (true -> BUSCABLE, false -> SOLO_IMAGEN).
         val textMode = enumOrNull<PdfTextMode>(this[Keys.PDF_TEXT_MODE])
@@ -93,7 +96,10 @@ class SettingsRepository(private val context: Context) {
                 THEME_LIGHT -> false
                 else -> null
             },
-            dynamicColor = this[Keys.DYNAMIC_COLOR] ?: d.dynamicColor,
+            // Migración: antes solo existía el interruptor «Color dinámico» (true -> paleta Dinámico).
+            accent = AccentPalette.fromName(this[Keys.ACCENT])
+                ?: if (this[Keys.DYNAMIC_COLOR] == true) AccentPalette.DINAMICO else d.accent,
+            pureBlack = this[Keys.PURE_BLACK] ?: d.pureBlack,
             useSystemCamera = this[Keys.USE_SYSTEM_CAMERA] ?: d.useSystemCamera,
             aiWifiOnly = this[Keys.AI_WIFI_ONLY] ?: d.aiWifiOnly,
             cloudWifiOnly = this[Keys.CLOUD_WIFI_ONLY] ?: d.cloudWifiOnly,
@@ -126,7 +132,10 @@ class SettingsRepository(private val context: Context) {
         val SEARCHABLE_PDF = booleanPreferencesKey("searchable_pdf")
         val PDF_TEXT_MODE = stringPreferencesKey("pdf_text_mode")
         val DARK_THEME = stringPreferencesKey("dark_theme")
+        /** Solo lectura (migración al [ACCENT]). */
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ACCENT = stringPreferencesKey("accent_palette")
+        val PURE_BLACK = booleanPreferencesKey("pure_black")
         val USE_SYSTEM_CAMERA = booleanPreferencesKey("use_system_camera")
         val AI_WIFI_ONLY = booleanPreferencesKey("ai_wifi_only")
         val CLOUD_WIFI_ONLY = booleanPreferencesKey("cloud_wifi_only")
@@ -164,7 +173,10 @@ data class AppSettings(
     /** Compatibilidad: true si el modo de texto lleva OCR. Cambiarlo con copy() se traduce a [pdfTextMode]. */
     val searchablePdf: Boolean = true,
     val darkTheme: Boolean? = null, // null = seguir el sistema
-    val dynamicColor: Boolean = false,
+    /** Color de acento (Ajustes › Apariencia). [AccentPalette.DINAMICO] = Material You (Android 12+). */
+    val accent: AccentPalette = AccentPalette.DEFAULT,
+    /** «Negro puro (AMOLED)»: en oscuro, fondo #000. */
+    val pureBlack: Boolean = false,
     /** Modo de texto por defecto de los PDF (Exportar y Compartir PDF desde Inicio). */
     val pdfTextMode: PdfTextMode = PdfTextMode.BUSCABLE,
     /**

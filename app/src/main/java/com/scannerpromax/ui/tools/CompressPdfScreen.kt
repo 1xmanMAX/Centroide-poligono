@@ -432,6 +432,7 @@ internal fun CompressContent(
                 shape = RoundedCornerShape(14.dp),
                 containerColor = if (ui.isDark) Color(0xFF2C2C2E) else Color(0xF21C1C1E),
                 contentColor = Color.White,
+                actionColor = if (ui.isDark) ui.accent else MaterialTheme.colorScheme.inversePrimary,
             )
         }
     }

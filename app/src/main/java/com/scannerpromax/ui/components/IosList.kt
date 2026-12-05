@@ -104,9 +104,14 @@ fun InsetGroup(
     }
 }
 
-/** Icono blanco en un cuadrado de color de 30 dp (radio 7), como en Ajustes de iOS. */
+/**
+ * Icono blanco en un cuadrado de color de 30 dp (radio 7), como en Ajustes de iOS. Si el cuadrado lleva el acento del
+ * tema, el icono usa su color «sobre acento» (en oscuro el acento es claro y el blanco no se vería).
+ */
 @Composable
 fun IconTile(icon: ImageVector, tint: Color, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    val glyph = if (tint == ui.accent) ui.onAccent else Color.White
     Box(
         modifier
             .size(30.dp)
@@ -114,7 +119,7 @@ fun IconTile(icon: ImageVector, tint: Color, modifier: Modifier = Modifier) {
             .background(tint),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = glyph, modifier = Modifier.size(18.dp))
     }
 }
 

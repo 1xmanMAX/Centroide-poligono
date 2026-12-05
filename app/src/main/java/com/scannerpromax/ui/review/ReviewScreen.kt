@@ -1013,7 +1013,7 @@ internal fun IosSnackbar(data: SnackbarData) {
         shape = RoundedCornerShape(14.dp),
         containerColor = if (ui.isDark) Color(0xFF2C2C2E) else Color(0xF21C1C1E),
         contentColor = Color.White,
-        actionColor = if (ui.isDark) ui.accent else Color(0xFF9D97FF),
+        actionColor = if (ui.isDark) ui.accent else MaterialTheme.colorScheme.inversePrimary, // acento claro sobre la barra oscura
     )
 }
 
@@ -1101,7 +1101,7 @@ internal fun SelectionCheck(selected: Boolean, modifier: Modifier = Modifier) {
             .border(1.5.dp, Color.White, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) Icon(AppIcons.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+        if (selected) Icon(AppIcons.Check, null, tint = ui.onAccent, modifier = Modifier.size(15.dp))
     }
 }
 

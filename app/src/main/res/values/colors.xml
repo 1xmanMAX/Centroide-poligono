@@ -1,7 +1,7 @@
 <resources>
     <!-- Fondo de ventana/splash: claro por defecto, oscuro en values-night (coincide con EscanerTheme). -->
     <color name="brand_bg">#F2F2F7</color>
-    <color name="brand_primary">#4F46E5</color>
+    <color name="brand_primary">#0064D2</color>
     <color name="brand_accent">#00D1B2</color>
     <color name="white">#FFFFFF</color>
 </resources>

@@ -100,7 +100,7 @@ class ScanForResultActivity : ComponentActivity() {
                 } else r
             }
             CompositionLocalProvider(LocalPerf provides perf) {
-                EscanerTheme(darkTheme = settings.darkTheme, dynamicColor = settings.dynamicColor) {
+                EscanerTheme(darkTheme = settings.darkTheme, accent = settings.accent, pureBlack = settings.pureBlack) {
                     when (val p = parsed) {
                         is ParseResult.Ok -> AttachNavHost(
                             container = container,

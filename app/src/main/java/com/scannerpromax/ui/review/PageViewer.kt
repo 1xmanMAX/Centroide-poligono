@@ -469,7 +469,7 @@ internal fun ViewerTopBar(
         }
         Text(
             "Editar",
-            color = Color.White,
+            color = MaterialTheme.ui.onAccent,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.titleSmall,

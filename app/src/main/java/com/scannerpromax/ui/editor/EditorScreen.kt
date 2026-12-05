@@ -750,10 +750,10 @@ internal fun EditorTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (saving) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(14.dp), color = ui.onAccent, strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
             }
-            Text("Listo", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+            Text("Listo", color = ui.onAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
         }
     }
 }

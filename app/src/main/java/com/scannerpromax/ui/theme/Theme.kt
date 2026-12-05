@@ -44,7 +44,7 @@ data class UiColors(
     val opaqueSeparator: Color,
     /** Relleno de campos y botones grises (#E3E3E8 / #2C2C2E). */
     val fill: Color,
-    /** Acento único (índigo, o el del sistema con Color dinámico). */
+    /** Acento único: el de la paleta elegida en Apariencia (o el del sistema con Dinámico). */
     val accent: Color,
     val onAccent: Color,
     val green: Color,
@@ -70,8 +70,8 @@ private val LightUi = UiColors(
     separator = LightSeparator,
     opaqueSeparator = LightOpaqueSeparator,
     fill = LightFill,
-    accent = AccentIndigo,
-    onAccent = Color.White,
+    accent = AccentPalette.DEFAULT.roles(false).primary,
+    onAccent = AccentPalette.DEFAULT.roles(false).onPrimary,
     green = SystemGreen,
     red = SystemRed,
     orange = SystemOrange,
@@ -82,24 +82,24 @@ private val LightUi = UiColors(
     isDark = false,
 )
 
-private val DarkUi = UiColors(
-    groupedBackground = DarkGroupedBackground,
-    card = DarkCard,
-    elevated = DarkElevated,
+private fun darkUi(n: DarkNeutrals, a: AccentRoles) = UiColors(
+    groupedBackground = n.background,
+    card = n.card,
+    elevated = n.elevated,
     label = DarkLabel,
     secondaryLabel = DarkSecondaryLabel,
     tertiaryLabel = DarkTertiaryLabel,
-    separator = DarkSeparator,
-    opaqueSeparator = DarkOpaqueSeparator,
-    fill = DarkFill,
-    accent = AccentIndigoDark,
-    onAccent = Color.White,
+    separator = n.separator,
+    opaqueSeparator = n.opaqueSeparator,
+    fill = n.fill,
+    accent = a.primary,
+    onAccent = a.onPrimary,
     green = Color(0xFF30D158),
     red = SystemRedDark,
     orange = Color(0xFFFF9F0A),
-    bar = Color(0xFF1C1C1E).copy(alpha = 0.90f),
+    bar = n.card.copy(alpha = 0.90f),
     menuGroupGap = Color(0x5C000000),
-    menu = Color(0xFF2C2C2E),
+    menu = n.elevated,
     shadow = Color.Black,
     isDark = true,
 )
@@ -110,44 +110,47 @@ val LocalUiColors = staticCompositionLocalOf { LightUi }
 val MaterialTheme.ui: UiColors
     @Composable @ReadOnlyComposable get() = LocalUiColors.current
 
+/** Acento en oscuro del tema actual: lo usan las pantallas que fuerzan el modo oscuro ([ForcedDarkTheme]). */
+internal val LocalDarkAccent = staticCompositionLocalOf { AccentPalette.DEFAULT.roles(true) }
+
+/** Roles de acento de [palette] en el modo [dark] (Dinámico: Material You en Android 12+, si no la paleta por defecto). */
+fun accentRolesFor(palette: AccentPalette, dark: Boolean, context: Context): AccentRoles =
+    if (palette == AccentPalette.DINAMICO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).accentRoles()
+    } else {
+        palette.roles(dark)
+    }
+
+/** Esquema M3 completo de la app (neutros comunes + acento [a]). */
+fun appColorScheme(dark: Boolean, a: AccentRoles, pureBlack: Boolean = false): ColorScheme =
+    if (dark) darkAppScheme(a, if (pureBlack) DarkAmoled else DarkSoft) else lightAppScheme(a)
+
+/** Tokens [UiColors] de la app (neutros comunes + acento [a]). */
+fun appUiColors(dark: Boolean, a: AccentRoles, pureBlack: Boolean = false): UiColors =
+    if (dark) darkUi(if (pureBlack) DarkAmoled else DarkSoft, a) else LightUi.copy(accent = a.primary, onAccent = a.onPrimary)
+
 /**
  * Tema de la app.
  * @param darkTheme null = seguir el sistema.
- * @param dynamicColor Android 12+: el acento viene del sistema (Material You); los neutros no cambian.
+ * @param accent color de acento (Ajustes › Apariencia). [AccentPalette.DINAMICO] = Material You (Android 12+).
+ * @param pureBlack «Negro puro (AMOLED)» en oscuro: fondo #000.
+ * @param dynamicColor compatibilidad: true equivale a `accent = DINAMICO`.
  */
 @Composable
-fun EscanerTheme(darkTheme: Boolean? = null, dynamicColor: Boolean = false, content: @Composable () -> Unit) {
+fun EscanerTheme(
+    darkTheme: Boolean? = null,
+    dynamicColor: Boolean = false,
+    accent: AccentPalette = AccentPalette.DEFAULT,
+    pureBlack: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val dark = darkTheme ?: isSystemInDarkTheme()
     val context = LocalContext.current
-    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-    // Color dinámico: SOLO el acento (y sus contenedores) viene del sistema; los neutros (fondo agrupado,
-    // tarjetas, separadores) se mantienen para conservar el aspecto.
-    val base = if (dark) DarkScheme else LightScheme
-    val scheme: ColorScheme = remember(base, useDynamic, context) {
-        if (useDynamic) {
-        val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        base.copy(
-            primary = dyn.primary,
-            onPrimary = dyn.onPrimary,
-            primaryContainer = dyn.primaryContainer,
-            onPrimaryContainer = dyn.onPrimaryContainer,
-            secondary = dyn.primary,
-            onSecondary = dyn.onPrimary,
-            tertiary = dyn.primary,
-            onTertiary = dyn.onPrimary,
-            tertiaryContainer = dyn.primaryContainer,
-            onTertiaryContainer = dyn.onPrimaryContainer,
-            inversePrimary = dyn.inversePrimary,
-        )
-        } else {
-            base
-        }
-    }
-    val ui = remember(scheme, dark) {
-        val u = if (dark) DarkUi else LightUi
-        u.copy(accent = scheme.primary, onAccent = scheme.onPrimary)
-    }
+    val palette = if (dynamicColor) AccentPalette.DINAMICO else accent
+    val roles = remember(palette, dark, context) { accentRolesFor(palette, dark, context) }
+    val darkRoles = remember(palette, context) { accentRolesFor(palette, true, context) }
+    val scheme: ColorScheme = remember(roles, dark, pureBlack) { appColorScheme(dark, roles, pureBlack) }
+    val ui = remember(roles, dark, pureBlack) { appUiColors(dark, roles, pureBlack) }
 
     // Iconos de barras de sistema acordes al tema elegido en la app (no solo al del sistema).
     val view = LocalView.current
@@ -161,7 +164,7 @@ fun EscanerTheme(darkTheme: Boolean? = null, dynamicColor: Boolean = false, cont
         }
     }
 
-    CompositionLocalProvider(LocalUiColors provides ui) {
+    CompositionLocalProvider(LocalUiColors provides ui, LocalDarkAccent provides darkRoles) {
         MaterialTheme(
             colorScheme = scheme,
             typography = AppTypography,
@@ -183,16 +186,15 @@ internal fun ThemedContent(scheme: ColorScheme, content: @Composable () -> Unit)
 }
 
 /**
- * Fuerza la apariencia oscura (tokens [UiColors] oscuros y esquema M3 oscuro) en una parte de la app, con el mismo
- * acento: cámara y editor (estilo app Fotos). Pone los iconos de la barra de estado en claro mientras está visible y
+ * Fuerza la apariencia oscura (tokens [UiColors] oscuros y esquema M3 oscuro) en una parte de la app, con el acento
+ * elegido en su variante oscura: cámara, editor y visor (estilo app Fotos, fondo negro). Pone los iconos de la barra de estado en claro mientras está visible y
  * restaura el valor anterior al salir.
  */
 @Composable
 fun ForcedDarkTheme(content: @Composable () -> Unit) {
-    val current = MaterialTheme.ui
-    val accent = if (current.isDark || current.accent != AccentIndigo) current.accent else AccentIndigoDark
-    val ui = remember(accent) { DarkUi.copy(accent = accent, onAccent = Color.White) }
-    val scheme = remember(accent) { DarkScheme.copy(primary = accent, onPrimary = Color.White) }
+    val roles = LocalDarkAccent.current
+    val ui = remember(roles) { darkUi(DarkPhoto, roles) }
+    val scheme = remember(roles) { darkAppScheme(roles, DarkPhoto) }
     val view = LocalView.current
     val context = LocalContext.current
     if (!view.isInEditMode) {

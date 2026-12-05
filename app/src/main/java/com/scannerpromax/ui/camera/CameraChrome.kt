@@ -679,7 +679,7 @@ internal fun PermissionScreen(
             Box(
                 Modifier.size(88.dp).clip(RoundedCornerShape(22.dp)).background(ui.accent),
                 contentAlignment = Alignment.Center,
-            ) { Icon(AppIcons.Camera, null, tint = Color.White, modifier = Modifier.size(44.dp)) }
+            ) { Icon(AppIcons.Camera, null, tint = ui.onAccent, modifier = Modifier.size(44.dp)) }
             Spacer(Modifier.height(24.dp))
             Text(
                 "Activa la cámara para escanear",

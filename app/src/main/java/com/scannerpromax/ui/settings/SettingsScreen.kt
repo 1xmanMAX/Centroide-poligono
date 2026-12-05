@@ -56,7 +56,6 @@ import com.scannerpromax.ui.theme.LocalPerf
 import com.scannerpromax.ui.theme.SystemBlue
 import com.scannerpromax.ui.theme.SystemGray
 import com.scannerpromax.ui.theme.SystemGreen
-import com.scannerpromax.ui.theme.SystemIndigo
 import com.scannerpromax.ui.theme.SystemOrange
 import com.scannerpromax.ui.theme.SystemPink
 import com.scannerpromax.ui.theme.SystemPurple
@@ -85,7 +84,8 @@ internal data class AboutInfo(
  * Ajustes (rediseño estilo Apple, maqueta "Ajustes"): lista agrupada con iconos de color.
  *  - ESCANEO: Filtro por defecto (hoja), Captura automática, Quitar rayas sueltas, Cámara del teléfono.
  *  - INTELIGENCIA ARTIFICIAL: Reconocimiento (Indra y maquetación opcional), IA en la nube.
- *  - GENERAL: Exportación (subpantalla: tamaño, calidad, texto en PDF), Apariencia (tema + color dinámico),
+ *  - APARIENCIA (arriba, visible): modo claro/oscuro, color de acento, negro puro y vista previa (subpantalla).
+ *  - GENERAL: Exportación (subpantalla: tamaño, calidad, texto en PDF),
  *    Integración con otras apps (formato si piden cualquier archivo, guardar copia), Acerca de.
  */
 @Composable
@@ -150,6 +150,17 @@ internal fun SettingsContent(
     ) { current ->
         when (current) {
             SettingsPage.MAIN -> SettingsPageScaffold(title = "Ajustes", backLabel = "Documentos", onBack = onBack) {
+                InsetGroup(header = "Apariencia") {
+                    item {
+                        NavigationRow(
+                            "Tema y color",
+                            icon = AppIcons.Palette,
+                            iconTint = ui.accent,
+                            value = appearanceSummary(settings),
+                            onClick = { page = SettingsPage.APPEARANCE },
+                        )
+                    }
+                }
                 InsetGroup(
                     header = "Escaneo",
                     footer = "El tamaño del DNI es el de las dos caras en la hoja A4 (también al corregir su recorte en Revisión). La captura automática dispara sola con el documento estable y enfocado. Quitar rayas sueltas " +
@@ -272,15 +283,6 @@ internal fun SettingsContent(
                     }
                     item {
                         NavigationRow(
-                            "Apariencia",
-                            icon = AppIcons.Moon,
-                            iconTint = SystemIndigo,
-                            value = themeLabel(settings.darkTheme),
-                            onClick = { page = SettingsPage.APPEARANCE },
-                        )
-                    }
-                    item {
-                        NavigationRow(
                             "Acerca de",
                             icon = AppIcons.Info,
                             iconTint = SystemGray,
@@ -327,33 +329,7 @@ internal fun SettingsContent(
             }
 
             SettingsPage.APPEARANCE -> SettingsPageScaffold(title = "Apariencia", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
-                InsetGroup(header = "Tema", separatorInset = SeparatorInsetPlain) {
-                    listOf<Pair<Boolean?, String>>(null to "Sistema", false to "Claro", true to "Oscuro").forEach { (value, label) ->
-                        item {
-                            CheckRow(
-                                title = label,
-                                selected = settings.darkTheme == value,
-                                onClick = { onUpdate { it.copy(darkTheme = value) } },
-                            )
-                        }
-                    }
-                }
-                val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                InsetGroup(
-                    footer = if (dynamicAvailable) "Toma el color de acento de tu fondo de pantalla (Material You)."
-                    else "Disponible en Android 12 o superior.",
-                ) {
-                    item {
-                        ToggleRow(
-                            "Color dinámico",
-                            icon = AppIcons.Palette,
-                            iconTint = SystemIndigo,
-                            checked = settings.dynamicColor && dynamicAvailable,
-                            enabled = dynamicAvailable,
-                            onCheckedChange = { v -> onUpdate { it.copy(dynamicColor = v) } },
-                        )
-                    }
-                }
+                AppearanceContent(settings = settings, onUpdate = onUpdate)
             }
 
             SettingsPage.INTEGRATION -> SettingsPageScaffold(title = "Integración", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
@@ -552,12 +528,6 @@ private fun SettingsPageScaffold(
         content()
         Spacer(Modifier.height(0.dp))
     }
-}
-
-private fun themeLabel(dark: Boolean?): String = when (dark) {
-    null -> "Sistema"
-    false -> "Claro"
-    true -> "Oscuro"
 }
 
 private fun aboutInfo(container: AppContainer, context: Context): AboutInfo {
