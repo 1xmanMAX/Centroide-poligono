@@ -172,14 +172,24 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
         item {
             InsetGroup(
                 header = "Cámara",
-                footer = "Por defecto se usa la cámara de la app con la mejora del fabricante (HDR/Auto y Noche si el teléfono las ofrece) " +
-                    "y los botones «Todo normal» / «Hay un problema» y «Siguiente» sobre la imagen. «Usar la cámara del teléfono» abre la app de " +
-                    "cámara del sistema para cada foto (todo su procesado, también modos que no se ofrecen a otras apps) con una pantalla " +
-                    "intermedia con los mismos botones. En los dos casos se conserva el original intacto y el sello va en una copia.",
+                footer = "Por defecto se usa la cámara sencilla de la app (calidad máxima, HDR/Auto y Noche del fabricante si el teléfono las " +
+                    "ofrece). Su botón «Cámara del teléfono» abre la app de cámara del sistema para una foto difícil (todo su procesado: HDR, " +
+                    "noche, IA) y la añade al lote. «Usar siempre la cámara del teléfono» la abre directamente cada vez. En los dos casos se " +
+                    "conserva el original intacto y el sello va en una copia. Si hubo un problema, se marca después, en los datos del lote.",
             ) {
-                item { ToggleRow("Usar la cámara del teléfono", settings.camaraTelefono, { v -> store.updateSettings { it.copy(camaraTelefono = v) } }, icon = AppIcons.Camera) }
+                item { ToggleRow("Usar siempre la cámara del teléfono", settings.camaraTelefono, { v -> store.updateSettings { it.copy(camaraTelefono = v) } }, icon = AppIcons.Camera) }
                 if (settings.camaraTelefono) item { ToggleRow("Volver a abrirla tras cada foto", settings.rafaga, { v -> store.updateSettings { it.copy(rafaga = v) } }, icon = AppIcons.Bolt) }
                 item { ToggleRow("Copiar la foto con sello a la galería", settings.copiarAGaleria, { v -> store.updateSettings { it.copy(copiarAGaleria = v) } }, icon = AppIcons.Gallery) }
+            }
+        }
+        item {
+            InsetGroup(
+                header = "Cámara: opciones avanzadas",
+                footer = "La cámara de la app usa siempre la calidad máxima y el modo automático o noche del fabricante según la luz. " +
+                    "Aquí puedes forzar el modo noche o ver el sello encima de la imagen al encuadrar.",
+            ) {
+                item { ToggleRow("Forzar el modo noche", settings.nocheForzada, { v -> store.updateSettings { it.copy(nocheForzada = v) } }, icon = AppIcons.Bolt) }
+                item { ToggleRow("Ver el sello en la cámara", settings.selloEnCamara, { v -> store.updateSettings { it.copy(selloEnCamara = v) } }, icon = AppIcons.Gallery) }
             }
         }
         item {

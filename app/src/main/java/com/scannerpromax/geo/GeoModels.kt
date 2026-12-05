@@ -361,6 +361,10 @@ data class GeoSettings(
     val disclosureAccepted: Boolean = false,
     /** Última compresión elegida al exportar el ZIP (por defecto HD, como Telegram). */
     val compresionExport: CompresionExport = CompresionExport.HD,
+    /** Ajuste avanzado: modo noche del fabricante SIEMPRE (si la cámara lo ofrece); por defecto automático con poca luz. */
+    val nocheForzada: Boolean = false,
+    /** Ajuste avanzado: vista previa del sello encima de la cámara (por defecto no: cámara limpia). */
+    val selloEnCamara: Boolean = false,
     /** Columnas de la galería de la obra (pellizcar = zoom; 3–9, por defecto 4). */
     val columnasGaleria: Int = 4,
     /** Pestaña elegida en la galería de cada proyecto (id de proyecto → etiqueta; sin entrada = «Todo»). */

@@ -104,4 +104,25 @@ object CaptureMerge {
         val dt = if (f.fixTimeUtcMs > 0) abs(captureMs - f.fixTimeUtcMs) / 1000.0 else 30.0
         acc + 0.5 * dt + if (f.lastKnown) 100.0 else 0.0
     }
+
+    /** Antigüedad máxima del GPS que escribió la cámara del teléfono respecto a la hora de la foto (si la trae). */
+    const val EXIF_GPS_MAX_MS = 10 * 60_000L
+
+    /**
+     * Foto de la cámara nativa ya devuelta: hora (DateTimeOriginal del EXIF si es coherente; si no, la de retorno) y
+     * posición (la del EXIF si es válida y reciente, la de la app al abrir la cámara o al volver, o la última conocida
+     * ≤ 5 min: gana la de mejor precisión/frescura, [chooseFix]). [Ingesta.origenGps]: "camara" (EXIF del teléfono),
+     * "app" (GPS de la app) o "ninguno".
+     */
+    fun ingestaNativa(
+        exif: CameraExif, launchMs: Long, returnMs: Long, tz: TimeZone,
+        launchFix: GeoFix?, backFix: GeoFix?, lastKnown: GeoFix? = null,
+    ): Ingesta {
+        val (time, src) = captureTime(exif, launchMs, returnMs, tz)
+        val ef = exifFix(exif)?.takeIf { f -> f.fixTimeUtcMs <= 0 || abs(f.fixTimeUtcMs - time) <= EXIF_GPS_MAX_MS }
+        val fix = chooseFix(listOf(backFix, launchFix, ef, lastKnown?.takeIf { it.ageMs <= 5 * 60_000L }), time)
+        return Ingesta(time, src, fix, when { fix == null -> "ninguno"; fix.provider == "exif" -> "camara"; else -> "app" })
+    }
+
+    data class Ingesta(val captureMs: Long, val fuenteHora: String, val fix: GeoFix?, val origenGps: String)
 }
