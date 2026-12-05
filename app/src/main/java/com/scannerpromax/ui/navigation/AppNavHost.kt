@@ -195,6 +195,7 @@ fun AppNavHost(
                     },
                     onSettings = { entry.ifActive(nav) { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } } },
                     onAlbums = { entry.ifActive(nav) { nav.navigate(Routes.ALBUMS) { launchSingleTop = true } } },
+                    onVault = { entry.ifActive(nav) { nav.navigate(Routes.vault()) { launchSingleTop = true } } },
                     onTakePhoto = com.scannerpromax.ui.home.homeTakePhotoAction(com.scannerpromax.geo.GeoPhotoStore.enabled) {
                         entry.ifActive(nav) { nav.navigate(Routes.geoPick(auto = true)) { launchSingleTop = true } }
                     },
@@ -208,6 +209,19 @@ fun AppNavHost(
             }
 
             albumGraph(container, nav)
+
+            composable(
+                Routes.VAULT,
+                arguments = listOf(navArgument("settings") { type = NavType.IntType; defaultValue = 0 }),
+            ) { entry ->
+                com.scannerpromax.ui.vault.VaultScreen(
+                    container = container,
+                    initialSettings = (entry.arguments?.getInt("settings") ?: 0) == 1,
+                    onBack = { entry.ifActive(nav) { if (!nav.popBackStack()) nav.backTo(Routes.HOME) } },
+                    // Escanear dentro de la Bóveda: el documento ya está creado (oculto); al volver de la revisión se cifra.
+                    onScan = { mode, docId -> entry.ifActive(nav) { nav.navigate(Routes.camera(mode, docId)) } },
+                )
+            }
             if (com.scannerpromax.geo.GeoPhotoStore.enabled) geoGraph(container, nav)
 
             composable(
@@ -235,6 +249,7 @@ fun AppNavHost(
                 val modeName = entry.arguments?.getString("mode")
                 val mode = ScanMode.entries.firstOrNull { it.name == modeName } ?: ScanMode.DOCUMENT
                 val replace = entry.arguments?.getString("replace")?.takeIf { it.isNotBlank() }
+                VaultPendingSecure(container, docId)
                 CameraScreen(
                     replacePageId = replace,
                     singleShot = replace != null,
@@ -259,10 +274,17 @@ fun AppNavHost(
                 arguments = listOf(navArgument("docId") { type = NavType.StringType }),
             ) { entry ->
                 val docId = entry.arguments?.getString("docId").orEmpty()
+                val forVault = VaultPendingSecure(container, docId)
                 ReviewScreen(
                     container = container,
                     docId = docId,
-                    onBack = { entry.ifActive(nav) { nav.backTo(Routes.HOME) } },
+                    // Escaneado dentro de la Bóveda: vuelve a ella, que lo cifra y borra la copia sin cifrar.
+                    onBack = {
+                        entry.ifActive(nav) {
+                            if (forVault) nav.navigate(Routes.vault()) { popUpTo(Routes.HOME); launchSingleTop = true }
+                            else nav.backTo(Routes.HOME)
+                        }
+                    },
                     onEditPage = { pageId -> entry.ifActive(nav) { nav.navigate(Routes.editor(docId, pageId)) } },
                     onEditIdSide = { pageId, side -> entry.ifActive(nav) { nav.navigate(Routes.idCrop(docId, pageId, side)) } },
                     onAddPages = { mode -> entry.ifActive(nav) { nav.navigate(Routes.camera(mode, docId)) } },
@@ -286,6 +308,7 @@ fun AppNavHost(
                 ),
             ) { entry ->
                 val editorDocId = entry.arguments?.getString("docId").orEmpty()
+                VaultPendingSecure(container, editorDocId)
                 EditorScreen(
                     container = container,
                     docId = editorDocId,
@@ -303,6 +326,7 @@ fun AppNavHost(
                     navArgument("side") { type = NavType.IntType; defaultValue = 0 },
                 ),
             ) { entry ->
+                VaultPendingSecure(container, entry.arguments?.getString("docId"))
                 com.scannerpromax.ui.editor.IdCardCropScreen(
                     container = container,
                     docId = entry.arguments?.getString("docId").orEmpty(),
@@ -319,6 +343,7 @@ fun AppNavHost(
                     navArgument("pages") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) { entry ->
+                VaultPendingSecure(container, entry.arguments?.getString("docId"))
                 ExportScreen(
                     container = container,
                     docId = entry.arguments?.getString("docId").orEmpty(),
@@ -342,6 +367,7 @@ fun AppNavHost(
                     onBack = { entry.ifActive(nav) { nav.popBackStack() } },
                     onOpenAiModels = { entry.ifActive(nav) { nav.navigate(Routes.AI_MODELS) { launchSingleTop = true } } },
                     onOpenCloudAi = { entry.ifActive(nav) { nav.navigate(Routes.CLOUD_AI) { launchSingleTop = true } } },
+                    onOpenVault = { entry.ifActive(nav) { nav.navigate(Routes.vault(settings = true)) { launchSingleTop = true } } },
                 )
             }
 
@@ -370,6 +396,17 @@ fun AppNavHost(
 }
 
 // ------------------------------------------------------------------------------------- utilidades
+
+/**
+ * Pantallas de un documento escaneado DENTRO de la Bóveda (aún sin cifrar): FLAG_SECURE como la propia Bóveda.
+ * Devuelve si el documento va a la Bóveda.
+ */
+@Composable
+private fun VaultPendingSecure(container: AppContainer, docId: String?): Boolean {
+    val pending = remember(docId) { docId != null && container.documents.isVaultPending(docId) }
+    if (pending) com.scannerpromax.ui.vault.SecureWindow()
+    return pending
+}
 
 /**
  * Ejecuta la acción solo si esta entrada es la pantalla actual y está al menos en STARTED.

@@ -15,6 +15,9 @@ object Routes {
     const val AI_MODELS = "settings/ai-models"
     const val CLOUD_AI = "settings/cloud-ai"
     const val ALBUMS = "albums"
+    /** Bóveda (documentos esenciales cifrados). [settings] = abrir directamente Ajustes › Bóveda. */
+    const val VAULT = "vault?settings={settings}"
+    fun vault(settings: Boolean = false) = "vault?settings=${if (settings) 1 else 0}"
     const val ALBUM = "album/{albumId}"
     const val ALBUM_CAMERA = "album/{albumId}/camera/{pageId}/{slotId}"
     const val ALBUM_CROP = "album/{albumId}/crop/{pageId}/{slotId}?src={src}"

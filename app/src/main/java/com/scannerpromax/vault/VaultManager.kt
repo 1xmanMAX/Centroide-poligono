@@ -94,12 +94,14 @@ class VaultManager(private val context: Context, private val repo: () -> Documen
         onUnlocked()
     }
 
-    /** Crea una clave nueva del Keystore y devuelve (alias, cipher de cifrado). */
-    fun newMasterKey(policy: KeyPolicy): Pair<String, Cipher> {
+    /** Crea una clave nueva del Keystore y devuelve su alias (el Cipher se pide con [encryptCipher] al autenticar). */
+    fun newMasterKey(policy: KeyPolicy): String {
         val alias = KeystoreMasterKey.newAlias()
         KeystoreMasterKey.create(alias, policy)
-        return alias to KeystoreMasterKey.encryptCipher(alias)
+        return alias
     }
+
+    fun encryptCipher(alias: String): Cipher = KeystoreMasterKey.encryptCipher(alias)
 
     fun create(alias: String, cipher: Cipher, policy: KeyPolicy, recoveryCode: String?) {
         store.create(cipher, alias, policy, recoveryCode)
