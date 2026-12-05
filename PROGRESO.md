@@ -539,3 +539,8 @@ Todo tras «Mejorar con Jev» (subopciones nuevas «Al escanear» y «Firmas y s
     db.json antiguo, lógica pura. Verificado: testDebugUnitTest assembleDebug → 797 tests, 11 omitidos, 0 fallos; APK debug compila.
 
 - 2026-12-04: libre-geofecha integrado; Libre 1.11.0 (versionCode 12) entregado. 797 tests, 11 omitidos, 0 fallos. Editar fecha y hora (individual/bloque) con fecha real en XMP/manifiesto; corregido GPS timestamp EXIF.
+
+
+## En curso (2026-12-05): Foto GPS — menú ⋮, sin últimos lotes, filtros plegables, zoom galería
+- Agente en worktree, rama `libre-geomenu` (desde libre 8dcd518). Notas: /tmp/claude-0/bench/notes_geomenu.md.
+- Al terminar: merge en libre, versionCode 13 / 1.12.0, APK libre firmado.
