@@ -627,3 +627,9 @@ momento y que luzca bien de día y de noche». Notas: /tmp/claude-0/bench/notes_
   Sin cambios en gradle.properties ni versionCode. Sin probar en dispositivo real (Material You real, barras del sistema).
 
 - 2026-12-05: libre-temas integrado; Libre 1.14.0 (versionCode 16) entregado. 851 tests, 11 omitidos, 0 fallos. Ajustes › Apariencia: modo Sistema/Claro/Oscuro, 8 paletas (Azul por defecto), negro puro.
+
+
+## En curso (2026-12-05): Bóveda segura con huella
+- Documentos esenciales cifrados (AES-GCM, clave en Keystore con autenticación), BiometricPrompt, FLAG_SECURE, fuera de backups y de PinDesk.
+- Agente en worktree, rama `libre-boveda` (desde libre a60da1d). Notas: /tmp/claude-0/bench/notes_boveda.md.
+- Al terminar: merge en libre, versionCode 17 / 1.15.0, APK libre firmado.
