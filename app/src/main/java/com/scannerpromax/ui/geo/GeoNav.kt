@@ -51,6 +51,14 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
             onIncidents = { entry.ifActive(nav) { nav.navigate(Routes.geoIncidents(pid)) } },
             onEdit = { entry.ifActive(nav) { nav.navigate(Routes.geoEdit(pid)) } },
             onCompleteBatch = { lote -> entry.ifActive(nav) { nav.navigate(Routes.geoBatch(pid, lote, "galeria")) } },
+            onEtiquetas = { entry.ifActive(nav) { nav.navigate(Routes.geoTags(pid)) } },
+        )
+    }
+    composable(Routes.GEO_TAGS, arguments = listOf(pidArg)) { entry ->
+        GeoEtiquetasScreen(
+            container = container,
+            pid = entry.arguments?.getString("pid").orEmpty(),
+            onBack = { entry.ifActive(nav) { nav.popBackStack() } },
         )
     }
     composable(
@@ -107,11 +115,14 @@ fun NavGraphBuilder.geoGraph(container: AppContainer, nav: NavHostController) {
         )
     }
     composable(Routes.GEO_PHOTO, arguments = listOf(pidArg, navArgument("fid") { type = NavType.StringType })) { entry ->
-        GeoPhotoScreen(
+        val pid = entry.arguments?.getString("pid").orEmpty()
+        // visor a pantalla completa (deslizar entre fotos; panel de detalles hacia arriba)
+        GeoVisorScreen(
             container = container,
-            pid = entry.arguments?.getString("pid").orEmpty(),
+            pid = pid,
             fid = entry.arguments?.getString("fid").orEmpty(),
             onBack = { entry.ifActive(nav) { nav.popBackStack() } },
+            onBatch = { lote -> entry.ifActive(nav) { nav.navigate(Routes.geoBatch(pid, lote, "galeria")) } },
         )
     }
     composable(Routes.GEO_INCIDENTS, arguments = listOf(pidArg)) { entry ->

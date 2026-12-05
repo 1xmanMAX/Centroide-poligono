@@ -149,6 +149,13 @@ data class Proyecto(
     val formato: FormatoFoto = FormatoFoto.HORIZONTAL_4_3,
     /** Última vez que se tomaron fotos o se abrió el proyecto (orden de las carpetas en Inicio). */
     val usadoMs: Long = 0L,
+    /**
+     * Etiquetas de una palabra de la obra (pestañas de la galería), en orden; las archivadas no salen en las pestañas.
+     * db.json antiguos: lista vacía.
+     */
+    val etiquetas: List<Etiqueta> = emptyList(),
+    /** Última etiqueta elegida en el formulario del lote (se preselecciona en el siguiente si sigue activa). */
+    val ultimaEtiqueta: String? = null,
 ) {
     fun partida(codigo: String?): Partida? = codigo?.let { c -> partidas.firstOrNull { it.codigo == c } }
 
@@ -354,6 +361,14 @@ data class GeoSettings(
     val disclosureAccepted: Boolean = false,
     /** Última compresión elegida al exportar el ZIP (por defecto HD, como Telegram). */
     val compresionExport: CompresionExport = CompresionExport.HD,
+    /** Ajuste avanzado: modo noche del fabricante SIEMPRE (si la cámara lo ofrece); por defecto automático con poca luz. */
+    val nocheForzada: Boolean = false,
+    /** Ajuste avanzado: vista previa del sello encima de la cámara (por defecto no: cámara limpia). */
+    val selloEnCamara: Boolean = false,
+    /** Columnas de la galería de la obra (pellizcar = zoom; 3–9, por defecto 4). */
+    val columnasGaleria: Int = 4,
+    /** Pestaña elegida en la galería de cada proyecto (id de proyecto → etiqueta; sin entrada = «Todo»). */
+    val pestanaGaleria: Map<String, String> = emptyMap(),
 )
 
 /**

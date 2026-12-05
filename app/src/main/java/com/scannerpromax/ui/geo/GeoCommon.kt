@@ -17,6 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,12 +54,22 @@ internal fun GeoListScreen(
     subtitle: String? = null,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     bottom: (@Composable ColumnScope.() -> Unit)? = null,
+    listState: LazyListState? = null,
+    listModifier: Modifier = Modifier,
+    /** Encima de la lista (p. ej. botón de desplazamiento rápido). */
+    overlay: @Composable BoxScope.() -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     val ui = MaterialTheme.ui
     Column(Modifier.fillMaxSize().background(ui.groupedBackground).statusBarsPadding()) {
         LargeTitleHeader(title = title, onBack = onBack, subtitle = subtitle, actions = actions)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp), content = content)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                Modifier.fillMaxSize().then(listModifier), state = listState ?: rememberLazyListState(),
+                contentPadding = PaddingValues(bottom = 24.dp), content = content,
+            )
+            overlay()
+        }
         if (bottom != null) Column(
             Modifier.fillMaxWidth().background(ui.groupedBackground).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -66,6 +85,28 @@ internal fun FileImage(file: File, modifier: Modifier = Modifier, maxPx: Int = 4
     val req = ImageRequest.Builder(ctx).data(file).memoryCacheKey(file.path + "@" + file.lastModified())
         .diskCachePolicy(CachePolicy.DISABLED).size(maxPx).build()
     AsyncImage(model = req, contentDescription = null, contentScale = if (crop) ContentScale.Crop else ContentScale.Fit, modifier = modifier)
+}
+
+/** Límite de miniaturas generándose a la vez (gama baja: no saturar CPU ni memoria al desplazar rápido). */
+private val thumbPermits = kotlinx.coroutines.sync.Semaphore(2)
+
+/**
+ * Miniatura cuadrada de la cuadrícula: desde la caché de [GeoThumbs] (256 px, recortada al centro). Si aún no existe
+ * se genera en segundo plano (inSampleSize: nunca se decodifica la foto grande en la cuadrícula).
+ */
+@Composable
+internal fun GeoThumbImage(src: File, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val dir = remember { File(ctx.cacheDir, "geo_thumbs") }
+    val key = src.path + "@" + src.lastModified() + "@" + src.length()
+    val thumb by produceState(remember(key) { com.scannerpromax.geo.GeoThumbs.cacheada(dir, src) }, key) {
+        if (value == null) value = thumbPermits.withPermit {
+            withContext(Dispatchers.IO) { com.scannerpromax.geo.GeoThumbs.obtener(dir, src) }
+        }
+    }
+    val t = thumb
+    if (t == null) Box(modifier.background(MaterialTheme.ui.fill))
+    else FileImage(t, modifier, maxPx = com.scannerpromax.geo.GeoThumbs.LADO)
 }
 
 internal fun fmtDateTime(ms: Long, tzId: String = TimeZone.getDefault().id): String =

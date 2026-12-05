@@ -79,6 +79,15 @@ object GeoManifest {
             put("partidas", buildJsonArray {
                 p.partidas.forEach { pa -> add(buildJsonObject { put("codigo", s(pa.codigo)); put("nombre", s(pa.nombre)) }) }
             })
+            // etiquetas de una palabra del proyecto (pestañas de la galería); cada foto lleva las suyas en fotos[].etiquetas
+            put("etiquetas", buildJsonArray {
+                p.etiquetas.forEach { e ->
+                    add(buildJsonObject {
+                        put("nombre", s(e.nombre)); put("archivada", JsonPrimitive(e.archivada))
+                        put("fotos", JsonPrimitive(rows.count { Etiquetas.tiene(it.meta.etiquetas, e.nombre) }))
+                    })
+                }
+            })
             put("incidencias", buildJsonArray {
                 incs.forEach { i ->
                     add(buildJsonObject {
@@ -147,7 +156,9 @@ object GeoManifest {
                         put("incidencia", if (r.inc == null) JsonNull else buildJsonObject {
                             put("id", JsonPrimitive(r.inc.codigo)); put("tipo", JsonPrimitive(r.inc.tipo.label)); put("fase", s(m.fase?.label))
                         })
-                        put("camara", JsonPrimitive(if (m.fuente == FuenteFoto.NATIVA) "camara_del_telefono" else "camara_integrada"))
+                        // «nativa» = app de cámara del teléfono (con su HDR/noche/IA); «app» = cámara integrada
+                        put("camara", JsonPrimitive(if (m.fuente == FuenteFoto.NATIVA) "nativa" else "app"))
+                        put("origen_gps", JsonPrimitive(m.fix?.let { if (it.provider == "exif") "camara" else "app" } ?: "ninguno"))
                         put("formato", s(m.formato?.corto?.lowercase()))
                         put("recorte", recorteJson(m))
                         put("mapa_en_sello", JsonPrimitive(m.mapState.name.lowercase()))
@@ -230,10 +241,11 @@ Nombre de archivo: `AAAAMMDD_F0001_<partida>[_INC-001-FASE].jpg`.
 
 - `proyecto`: obra, entidad, contratista, supervision, cui, ubicacion. `periodo`: nombre, desde, hasta (ISO).
 - `partidas[]`: codigo, nombre.
+- `etiquetas[]`: etiquetas de una palabra de la obra (p. ej. MovTierras, Nivelación): nombre, archivada, fotos (cuántas fotos exportadas la llevan). Cada foto trae las suyas en `fotos[].etiquetas`; sirven para agrupar las fotos por frente o actividad.
 - `incidencias[]`: id (INC-001), tipo (Lluvia, Falta de material, Paralización, Interferencia, Accidente, Otro), inicio, fin (null = en curso), dias, estado, partidas_afectadas, descripcion, fotos[] (id, n, fase) en orden cronológico.
 - `fotos_con_fecha_editada[]`: id, codigo, fecha_hora (elegida) y fecha_captura_real de cada foto con la fecha editada.
 - `compresion`: modo (hd, estandar, original), lado_largo_max_px, calidad_jpeg, bytes_original_total, bytes_exportado_total, ahorro_pct.
-- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), compresion (por copia: procesada, recortada, bytes_original = archivo en la app, bytes_exportado, ancho, alto, sello_redibujado), fecha_hora (ISO-8601 con desfase, hora local; si se editó, la fecha elegida), fecha_editada (true = la fecha y hora se corrigieron a mano en la app), fecha_captura_real (la del reloj del teléfono al tomarla; null si no se editó), fecha_editada_en (cuándo se editó), hora_gnss_utc (hora de los satélites, nunca se edita), ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara, mapa_en_sello, formato (4:3, 16:9 u original), recorte (null = foto entera; si no, x, y, ancho y alto en fracciones de la foto original, proporción y modo automatico_centrado o manual: las fotos verticales se recortan a horizontal y el sello se dibuja sobre la foto ya recortada), lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
+- `fotos[]`: id, n (N° correlativo), codigo (F0001), archivos (con_etiqueta / sin_etiqueta / para_ia, rutas relativas a esta carpeta), compresion (por copia: procesada, recortada, bytes_original = archivo en la app, bytes_exportado, ancho, alto, sello_redibujado), fecha_hora (ISO-8601 con desfase, hora local; si se editó, la fecha elegida), fecha_editada (true = la fecha y hora se corrigieron a mano en la app), fecha_captura_real (la del reloj del teléfono al tomarla; null si no se editó), fecha_editada_en (cuándo se editó), hora_gnss_utc (hora de los satélites, nunca se edita), ubicacion (lat, lon, utm_zona, utm_hemisferio, utm_este, utm_norte en metros WGS84, altitud_m, precision_m, fuente, ultima_conocida, satelites), rumbo_grados (hacia dónde miraba la cámara, 0 = norte), direccion, partida (codigo, nombre), descripcion_corta, descripcion_detallada, progresiva, etiquetas, incidencia (id, tipo, fase), camara (nativa = app de cámara del teléfono con su procesado; app = cámara integrada), origen_gps (camara = GPS del EXIF del teléfono, app = GPS de esta app, ninguno), mapa_en_sello, formato (4:3, 16:9 u original), recorte (null = foto entera; si no, x, y, ancho y alto en fracciones de la foto original, proporción y modo automatico_centrado o manual: las fotos verticales se recortan a horizontal y el sello se dibuja sobre la foto ya recortada), lote (fotos tomadas seguidas con la misma descripción), sin_datos (true = el usuario aún no rellenó sus datos: descríbela solo por lo que se ve).
 
 Los mismos datos van DENTRO de cada JPEG: XMP (`dc:description` = descripción detallada; espacio `geofoto:` con UtmZone, UtmEasting, UtmNorthing, Partida, PartidaName, Ref, Sequence, Incident, IncidentPhase, IncidentStart, IncidentEnd…) y EXIF (GPS, DateTimeOriginal + OffsetTimeOriginal, ImageDescription, UserComment con el resumen en ASCII).
 

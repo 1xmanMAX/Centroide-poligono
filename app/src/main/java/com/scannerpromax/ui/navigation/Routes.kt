@@ -26,6 +26,7 @@ object Routes {
     const val GEO_PHOTO = "geo/p/{pid}/f/{fid}"
     const val GEO_INCIDENTS = "geo/p/{pid}/incidencias"
     const val GEO_EDIT = "geo/p/{pid}/editar"
+    const val GEO_TAGS = "geo/p/{pid}/etiquetas"
     /**
      * Elegir proyecto y abrir la cámara. [auto] = botón «Tomar foto» de Inicio: va DIRECTO a la cámara del último
      * proyecto usado (o del único, o de uno nuevo rápido) y solo muestra la lista si hay varios y ninguno usado.
@@ -40,6 +41,7 @@ object Routes {
     fun geoPhoto(pid: String, fid: String) = "geo/p/$pid/f/$fid"
     fun geoIncidents(pid: String) = "geo/p/$pid/incidencias"
     fun geoEdit(pid: String) = "geo/p/$pid/editar"
+    fun geoTags(pid: String) = "geo/p/$pid/etiquetas"
 
     /** [docId] null = documento nuevo. */
     /** [replacePageId] = volver a escanear esa página: una sola captura que ocupa su lugar. */

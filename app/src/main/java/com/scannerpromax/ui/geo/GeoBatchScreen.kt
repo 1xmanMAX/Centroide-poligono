@@ -85,6 +85,14 @@ internal class BatchFormState(
         if (fase != FaseIncidencia.FIN) fase = if (id == null) FaseIncidencia.INICIO else FaseIncidencia.SEGUIMIENTO
     }
 
+    /** Etiquetas elegidas (se guardan en [tags] separadas por comas). */
+    fun etiquetas(): List<String> = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun toggleEtiqueta(e: String) {
+        val cur = etiquetas()
+        tags = (if (com.scannerpromax.geo.Etiquetas.tiene(cur, e)) com.scannerpromax.geo.Etiquetas.quitarDeFoto(cur, e) else cur + e).joinToString(", ")
+    }
+
     fun toDatos(): DatosLote = DatosLote(
         partida = partida, ref = ref, descripcion = desc, progresiva = prog,
         etiquetas = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() },
@@ -98,8 +106,9 @@ internal class BatchFormState(
     fun prefill(m: GeoPhotoMeta?) {
         if (m == null) return
         if (m.partida != null) { partida = m.partida; afectadas = afectadas + m.partida }
-        ref = m.ref; desc = m.descripcion; prog = m.progresiva; tags = m.etiquetas.joinToString(", ")
-        masDatos = desc.isNotBlank() || prog.isNotBlank() || tags.isNotBlank()
+        ref = m.ref; desc = m.descripcion; prog = m.progresiva
+        if (m.etiquetas.isNotEmpty() || !m.sinDatos) tags = m.etiquetas.joinToString(", ")
+        masDatos = desc.isNotBlank() || prog.isNotBlank()
     }
 
     companion object {
@@ -175,8 +184,13 @@ internal fun GeoBatchScreen(
             problema = lote?.problema == true,
             incidencia = lote?.incidenciaId,
             fase = lote?.fase,
-        ).apply { prefill(fotos.firstOrNull { !it.sinDatos || it.ref.isNotBlank() || it.partida != null }) }
+        ).apply {
+            // la última etiqueta usada (si sigue activa) ya viene elegida
+            com.scannerpromax.geo.Etiquetas.buscar(com.scannerpromax.geo.Etiquetas.activas(p.etiquetas), p.ultimaEtiqueta)?.let { tags = it.nombre }
+            prefill(fotos.firstOrNull { !it.sinDatos || it.ref.isNotBlank() || it.partida != null })
+        }
     }
+    var nuevaEtiqueta by remember { mutableStateOf(false) }
     val sugerencias = remember(p.descripcionesFrecuentes, db.fotos) { descripcionSugerencias(p.descripcionesFrecuentes, db.fotos) }
     var busy by remember { mutableStateOf(false) }
     var cropping by remember { mutableStateOf<GeoPhotoMeta?>(null) }
@@ -256,6 +270,8 @@ internal fun GeoBatchScreen(
             partidas = p.partidas,
             frecuentes = sugerencias,
             abiertas = db.incidencias.filter { it.abierta || it.id == state.incidencia },
+            etiquetas = p.etiquetas,
+            onNuevaEtiqueta = { nuevaEtiqueta = true },
             onNewPartida = { code ->
                 scope.launch {
                     val line = code.trim()
@@ -276,6 +292,11 @@ internal fun GeoBatchScreen(
         }
     }
     cropping?.let { m -> CropDialog(store, m, onDismiss = { cropping = null }) }
+    if (nuevaEtiqueta) EtiquetaNombreDialog("Nueva etiqueta", p.etiquetas, onDismiss = { nuevaEtiqueta = false }) { e ->
+        nuevaEtiqueta = false
+        scope.launch { store.createEtiqueta(pid, e) }
+        state.toggleEtiqueta(e)
+    }
     if (adjustingDate) AjustarFechaDialog(
         fotos, onDismiss = { adjustingDate = false },
         onApply = { changeDates(false, it) }, onRestore = { changeDates(true, null) },
@@ -289,6 +310,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.batchFormItems(
     abiertas: List<Incidencia>,
     onNewPartida: (String) -> Unit,
     frecuentes: List<String> = emptyList(),
+    etiquetas: List<com.scannerpromax.geo.Etiqueta> = emptyList(),
+    onNuevaEtiqueta: () -> Unit = {},
 ) {
     item {
         SectionLabel("Descripción (opcional, igual para todas)")
@@ -300,16 +323,26 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.batchFormItems(
             }
         }
     }
+    item {
+        // etiqueta de una palabra (pestañas de la galería): la última usada ya viene elegida; un toque pone o quita
+        SectionLabel("Etiqueta")
+        Card {
+            EtiquetasSelector(
+                etiquetas, state.etiquetas(),
+                onToggle = { e -> state.toggleEtiqueta(e) },
+                onNueva = onNuevaEtiqueta,
+            )
+        }
+    }
     item { PartidaPicker(state, partidas, onNewPartida) }
     item {
         Gap(4)
         TextButton(onClick = { state.masDatos = !state.masDatos }, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text(if (state.masDatos) "▾ Menos datos" else "▸ Más datos (detalle, progresiva, etiquetas)")
+            Text(if (state.masDatos) "▾ Menos datos" else "▸ Más datos (detalle, progresiva)")
         }
         if (state.masDatos) Card {
             OutlinedTextField(state.desc, { state.desc = it }, label = { Text("Descripción detallada (opcional)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(state.prog, { state.prog = it }, label = { Text("Progresiva (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(state.tags, { state.tags = it }, label = { Text("Etiquetas (separadas por comas)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
     }
     item {
@@ -326,8 +359,13 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.batchFormItems(
                 )
                 ProblemFields(state, partidas, abiertas)
             }
-        } else TextButton(onClick = { state.problema = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text("¿Hubo un problema? Marcarlo")
+        } else Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // por defecto todo es normal; el problema (incidencia nueva o continuación) se marca aquí
+            Text("Hay un problema", color = MaterialTheme.ui.label, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = false, onCheckedChange = { state.problema = it })
         }
     }
 }

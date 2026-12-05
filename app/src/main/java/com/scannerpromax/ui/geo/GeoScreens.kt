@@ -6,6 +6,39 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import com.scannerpromax.geo.Etiquetas
+import com.scannerpromax.ui.theme.LocalPerf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -139,14 +172,24 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
         item {
             InsetGroup(
                 header = "Cámara",
-                footer = "Por defecto se usa la cámara de la app con la mejora del fabricante (HDR/Auto y Noche si el teléfono las ofrece) " +
-                    "y los botones «Todo normal» / «Hay un problema» y «Siguiente» sobre la imagen. «Usar la cámara del teléfono» abre la app de " +
-                    "cámara del sistema para cada foto (todo su procesado, también modos que no se ofrecen a otras apps) con una pantalla " +
-                    "intermedia con los mismos botones. En los dos casos se conserva el original intacto y el sello va en una copia.",
+                footer = "Por defecto se usa la cámara sencilla de la app (calidad máxima, HDR/Auto y Noche del fabricante si el teléfono las " +
+                    "ofrece). Su botón «Cámara del teléfono» abre la app de cámara del sistema para una foto difícil (todo su procesado: HDR, " +
+                    "noche, IA) y la añade al lote. «Usar siempre la cámara del teléfono» la abre directamente cada vez. En los dos casos se " +
+                    "conserva el original intacto y el sello va en una copia. Si hubo un problema, se marca después, en los datos del lote.",
             ) {
-                item { ToggleRow("Usar la cámara del teléfono", settings.camaraTelefono, { v -> store.updateSettings { it.copy(camaraTelefono = v) } }, icon = AppIcons.Camera) }
+                item { ToggleRow("Usar siempre la cámara del teléfono", settings.camaraTelefono, { v -> store.updateSettings { it.copy(camaraTelefono = v) } }, icon = AppIcons.Camera) }
                 if (settings.camaraTelefono) item { ToggleRow("Volver a abrirla tras cada foto", settings.rafaga, { v -> store.updateSettings { it.copy(rafaga = v) } }, icon = AppIcons.Bolt) }
                 item { ToggleRow("Copiar la foto con sello a la galería", settings.copiarAGaleria, { v -> store.updateSettings { it.copy(copiarAGaleria = v) } }, icon = AppIcons.Gallery) }
+            }
+        }
+        item {
+            InsetGroup(
+                header = "Cámara: opciones avanzadas",
+                footer = "La cámara de la app usa siempre la calidad máxima y el modo automático o noche del fabricante según la luz. " +
+                    "Aquí puedes forzar el modo noche o ver el sello encima de la imagen al encuadrar.",
+            ) {
+                item { ToggleRow("Forzar el modo noche", settings.nocheForzada, { v -> store.updateSettings { it.copy(nocheForzada = v) } }, icon = AppIcons.Bolt) }
+                item { ToggleRow("Ver el sello en la cámara", settings.selloEnCamara, { v -> store.updateSettings { it.copy(selloEnCamara = v) } }, icon = AppIcons.Gallery) }
             }
         }
         item {
@@ -189,6 +232,18 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
 
 // =====================================================================================================  proyecto
 
+private val FiltrosSaver = listSaver<FiltrosGaleria, Any?>(
+    save = { listOf(it.periodo, it.partida, it.incidencia, it.soloProblema, it.soloSinDatos) },
+    restore = { l -> FiltrosGaleria(l[0] as String?, l[1] as String?, l[2] as String?, l[3] as Boolean, l[4] as Boolean) },
+)
+
+/**
+ * Carpeta de una obra: «Tomar foto» grande abajo; arriba ⋮ (Exportar ZIP, Incidencias, Etiquetas…, Filtrar,
+ * Configurar proyecto); pestañas en píldora («Todo» + etiquetas activas); filtros extra plegables; cuadrícula densa
+ * de miniaturas cuadradas (estilo Telegram, la más reciente primero, por meses) con zoom por pellizco (3–9
+ * columnas, se recuerda) y botón de desplazamiento rápido ▲▼. Tocar = visor; mantener pulsado = selección múltiple
+ * («Etiquetar (n)», «Fecha y hora»).
+ */
 @Composable
 internal fun GeoProjectScreen(
     container: AppContainer,
@@ -199,144 +254,218 @@ internal fun GeoProjectScreen(
     onIncidents: () -> Unit,
     onEdit: () -> Unit,
     onCompleteBatch: (String) -> Unit = {},
+    onEtiquetas: () -> Unit = {},
 ) {
     val store = container.geoPhotos
     val dbs by store.dbs.collectAsState()
+    val settings by store.settings.collectAsState()
     val db = dbs[pid] ?: run { Centered { Text("Proyecto no encontrado") }; return }
     val p = db.proyecto
-    var periodo by rememberSaveable { mutableStateOf<String?>(null) }
-    var partida by rememberSaveable { mutableStateOf<String?>(null) }
-    var incid by rememberSaveable { mutableStateOf<String?>(null) }
+    val ui = MaterialTheme.ui
+    val perf = LocalPerf.current
+    val scope = rememberCoroutineScope()
+    var filtrosRaw by rememberSaveable(stateSaver = FiltrosSaver) { mutableStateOf(FiltrosGaleria()) }
+    val filtros = filtrosRaw.validos(p.periodos.map { it.id }, p.partidas.map { it.codigo }, db.incidencias.map { it.id })
+    var verFiltros by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    val per = p.periodos.firstOrNull { it.id == periodo }
-    val fotos = db.fotos.filter { f ->
-        (per == null || per.contiene(f.captureTimeMs)) &&
-            (partida == null || (if (partida == "") f.partida.isNullOrBlank() else f.partida == partida)) &&
-            (incid == null || f.incidenciaId == incid)
-    }.sortedWith(GeoExport.CRONOLOGICO.reversed()) // la más reciente primero (por la fecha de la foto, editada o no)
+    val pestana = pestanaValida(settings.pestanaGaleria[pid], p.etiquetas)
+    fun elegirPestana(e: String?) = store.updateSettings { s -> s.copy(pestanaGaleria = if (e == null) s.pestanaGaleria - pid else s.pestanaGaleria + (pid to e)) }
+    val activas = Etiquetas.activas(p.etiquetas).map { it.nombre }
+    val fotos = remember(db, pestana, filtros) { fotosGaleria(db, pestana, filtros) }
+    val contadores = remember(db, filtros, activas) { contadoresPestanas(db, activas, filtros) }
     val ctx = LocalContext.current
-    // selección de varias fotos (mantener pulsada) para «Ajustar fecha y hora»
+    // selección de varias fotos (mantener pulsada): «Etiquetar (n)» y «Fecha y hora»
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var adjusting by remember { mutableStateOf(false) }
+    var tagging by remember { mutableStateOf(false) }
+    var nuevaEtiqueta by remember { mutableStateOf(false) }
+    var renombrando by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     val open = db.incidencias.count { it.abierta }
     // la carpeta ya enciende la ubicación: al pulsar «Tomar foto» el GPS suele tener posición
     rememberGeoTracker()
     LaunchedEffect(pid) { store.markUsed(pid) }
-    val lotes = remember(db.fotos) { recentLotes(db.fotos) }
+
+    // zoom de la cuadrícula: pellizcar cambia las columnas (se recuerda en los ajustes)
+    var cols by remember { mutableIntStateOf(GaleriaColumnas.clamp(settings.columnasGaleria)) }
+    val pinch = remember { PinchColumnas(cols) }
+    val escala = remember { Animatable(1f) }
+    var pivotX by remember { mutableFloatStateOf(0.5f) }
+    var anchoLista by remember { mutableIntStateOf(1) }
+    val listState = rememberLazyListState()
+
     GeoListScreen(
         title = p.nombre,
         subtitle = listOfNotNull(p.entidad.takeIf { it.isNotBlank() }, p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" }).joinToString(" · ").ifBlank { null },
         onBack = onBack,
-        actions = { TextButton(onClick = onEdit) { Text("Configurar") } },
+        actions = {
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Box {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Más opciones", tint = ui.accent)
+                        // punto: hay filtros puestos con la barra plegada
+                        if (filtros.activo && !verFiltros) Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(ui.orange))
+                    }
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = ui.elevated) {
+                    MenuEntrada("Exportar ZIP", AppIcons.Export) { menu = false; exporting = true }
+                    MenuEntrada(if (open > 0) "Incidencias ($open abierta${if (open > 1) "s" else ""})" else "Incidencias", AppIcons.Warning) { menu = false; onIncidents() }
+                    MenuEntrada("Etiquetas…", Icons.AutoMirrored.Outlined.Label) { menu = false; onEtiquetas() }
+                    MenuEntrada(
+                        if (verFiltros) "Ocultar filtros" else if (filtros.activo) "Mostrar filtros (${filtros.cuantos} activo${if (filtros.cuantos > 1) "s" else ""})" else "Mostrar filtros",
+                        Icons.Outlined.FilterList,
+                    ) { menu = false; verFiltros = !verFiltros }
+                    MenuEntrada("Configurar proyecto", AppIcons.Settings) { menu = false; onEdit() }
+                }
+            }
+        },
         bottom = {
-            if (selected.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { adjusting = true }, modifier = Modifier.weight(1f)) { Text("Ajustar fecha y hora (${selected.size})") }
-                OutlinedButton(onClick = { selected = emptySet() }) { Text("Cancelar") }
+            if (selected.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { tagging = true }, modifier = Modifier.weight(1f)) { Text("Etiquetar (${selected.size})", maxLines = 1) }
+                OutlinedButton(onClick = { adjusting = true }, modifier = Modifier.weight(1f)) { Text("Fecha y hora", maxLines = 1) }
+                IconButton(onClick = { selected = emptySet() }) { Icon(AppIcons.Close, contentDescription = "Cancelar selección", tint = ui.secondaryLabel) }
             } else
             // botón GRANDE: abre la cámara de ESTE proyecto al instante (sin preguntar nada)
             Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
-                androidx.compose.material3.Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(26.dp))
+                Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(26.dp))
                 Box(Modifier.width(10.dp))
                 Text("Tomar foto", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
         },
+        listState = listState,
+        listModifier = Modifier.onSizeChanged { anchoLista = it.width.coerceAtLeast(1) }.pellizcoColumnas(
+            onPinch = { z, c ->
+                pivotX = (c.x / anchoLista).coerceIn(0f, 1f)
+                if (pinch.pellizco(z)) {
+                    cols = pinch.columnas
+                    store.updateSettings { it.copy(columnasGaleria = pinch.columnas) }
+                }
+                scope.launch { escala.snapTo(pinch.escala) }
+            },
+            onEnd = { pinch.soltar(); scope.launch { escala.animateTo(1f) } },
+        ),
+        overlay = {
+            val desplazable = listState.canScrollForward || listState.canScrollBackward
+            if (desplazable && fotos.size > cols * 6) FastScrollButton(
+                onTop = { scope.launch { listState.animateScrollToItem(0) } },
+                onBottom = { scope.launch { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } },
+                onDrag = { dy -> listState.dispatchRawDelta(dy * 6f) },
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
+            )
+        },
     ) {
-        item {
-            // accesos rápidos de la carpeta
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickTile("Exportar ZIP", AppIcons.Export, Modifier.weight(1f)) { exporting = true }
-                QuickTile(if (open > 0) "Incidencias ($open)" else "Incidencias", AppIcons.Warning, Modifier.weight(1f), onClick = onIncidents)
-                QuickTile("Configurar", AppIcons.Settings, Modifier.weight(1f), onClick = onEdit)
-            }
-            Text(
-                "Formato de las fotos: ${p.formato.label}" + if (p.formato.ratio != null) " (las verticales se recortan; el original se guarda)" else "",
-                color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        item(key = "pestanas") {
+            PestanasEtiquetas(
+                pestanas = activas, contadores = contadores, seleccion = pestana,
+                onSelect = { elegirPestana(it) },
+                onRenombrar = { renombrando = it },
+                onArchivar = { e -> scope.launch { store.archiveEtiqueta(pid, e, true) }; toast(ctx, "#$e archivada: sus fotos siguen en Todo") },
+                onNueva = { nuevaEtiqueta = true },
             )
         }
-        item { RestampBanner(store, pid) }
-        if (p.archivado) item {
-            Card { Text("Proyecto archivado: no sale al elegir proyecto para tomar fotos. Recupéralo en «Configurar».", color = MaterialTheme.ui.secondaryLabel) }
+        item(key = "filtros") {
+            AnimatedVisibility(verFiltros, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                FiltrosBar(p, db.incidencias, filtros) { filtrosRaw = it }
+            }
+            if (!verFiltros && filtros.activo) Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+                // con la barra plegada, que se vea que hay filtros (si no, faltan fotos sin explicación)
+                InputChip(
+                    selected = true,
+                    onClick = { filtrosRaw = filtros.limpiar() },
+                    label = { Text(if (filtros.cuantos > 1) "${filtros.cuantos} filtros activos" else "Filtro activo") },
+                    trailingIcon = { Icon(AppIcons.Close, contentDescription = "Quitar filtros", modifier = Modifier.size(16.dp)) },
+                )
+            }
+        }
+        item(key = "aviso") { RestampBanner(store, pid) }
+        if (p.archivado) item(key = "archivado") {
+            Card { Text("Proyecto archivado: no sale al elegir proyecto para tomar fotos. Recupéralo en «Configurar».", color = ui.secondaryLabel) }
         }
         val pendientes = db.lotesSinDatos()
-        if (pendientes.isNotEmpty()) item {
+        if (pendientes.isNotEmpty()) item(key = "pendientes") {
             SectionLabel("Fotos sin datos")
             Card {
                 Text(
                     "${pendientes.sumOf { it.second.size }} foto(s) en ${pendientes.size} lote(s) aún sin descripción. Complétalas para que salgan bien en el panel.",
-                    color = MaterialTheme.ui.label,
+                    color = ui.label,
                 )
                 pendientes.forEach { (lote, fs) ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onCompleteBatch(lote.ifEmpty { "-" }) }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        fs.take(4).forEach { f -> FileImage(thumbFile(store, f), Modifier.size(44.dp).clip(RoundedCornerShape(6.dp))) }
+                        fs.take(4).forEach { f -> GeoThumbImage(thumbFile(store, f), Modifier.size(44.dp).clip(RoundedCornerShape(6.dp))) }
                         Column(Modifier.weight(1f)) {
-                            Text("${fs.size} foto(s) · ${fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId)}", color = MaterialTheme.ui.label, maxLines = 1)
-                            if (db.lotes.firstOrNull { it.id == lote }?.problema == true) Text("Marcado: hay un problema", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.labelSmall)
+                            Text("${fs.size} foto(s) · ${fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId)}", color = ui.label, maxLines = 1)
+                            if (db.lotes.firstOrNull { it.id == lote }?.problema == true) Text("Marcado: hay un problema", color = ui.secondaryLabel, style = MaterialTheme.typography.labelSmall)
                         }
                         SinDatosBadge("Completar")
                     }
                 }
             }
+            Gap(6)
         }
-        // últimos lotes ya descritos (tocar = cambiar sus datos)
-        val hechos = lotes.filter { (_, fs) -> fs.none { it.sinDatos } }.take(3)
-        if (hechos.isNotEmpty()) item {
-            SectionLabel("Últimos lotes")
-            Card {
-                hechos.forEach { (lote, fs) ->
-                    val f0 = fs.first()
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onCompleteBatch(lote) }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        fs.take(4).forEach { f -> FileImage(thumbFile(store, f), Modifier.size(44.dp).clip(RoundedCornerShape(6.dp))) }
-                        Column(Modifier.weight(1f)) {
-                            Text(f0.ref.ifBlank { f0.partida?.let { pa -> p.partida(pa)?.etiqueta ?: pa } ?: "Sin descripción" }, color = MaterialTheme.ui.label, maxLines = 1)
-                            Text("${fs.size} foto(s) · ${fmtDateTime(f0.captureTimeMs, f0.timeZoneId)}", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        if (selected.isNotEmpty()) item(key = "sel") {
+            Text("${selected.size} seleccionada(s)", color = ui.secondaryLabel, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        }
+        if (fotos.isEmpty()) item(key = "vacio") {
+            Centered { Text(if (db.fotos.isEmpty()) "Aún no hay fotos: pulsa «Tomar foto»." else "Sin fotos con esta pestaña o estos filtros.", color = ui.secondaryLabel) }
+        }
+        // cuadrícula densa por meses (cabecera pegajosa), la más reciente primero
+        for ((mes, fs) in porMes(fotos)) {
+            stickyHeader(key = "m_$mes") {
+                Text(
+                    mes, color = ui.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth().background(ui.groupedBackground).padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            items(fs.chunked(cols), key = { row -> "$cols:" + row.first().id }) { row ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .then(if (perf.reduceMotion) Modifier else Modifier.animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(120)))
+                        .graphicsLayer {
+                            val e = escala.value
+                            scaleX = e; scaleY = e
+                            transformOrigin = TransformOrigin(pivotX, 0.5f)
+                        }
+                        .padding(bottom = 1.5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                ) {
+                    row.forEach { f ->
+                        fun toggle() { selected = if (f.id in selected) selected - f.id else selected + f.id }
+                        GridTile(store, f, cols, Modifier.weight(1f), selected = f.id in selected, onLongClick = { toggle() }) {
+                            if (selected.isNotEmpty()) toggle()
+                            else { VisorOrden.fijar(pid, fotos.map { it.id }); onPhoto(f.id) }
                         }
                     }
+                    repeat(cols - row.size) { Box(Modifier.weight(1f)) }
                 }
-            }
-        }
-        item {
-            SectionLabel("Filtrar")
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(per == null, { periodo = null }, { Text("Todo") })
-                p.periodos.forEach { pe -> FilterChip(periodo == pe.id, { periodo = if (periodo == pe.id) null else pe.id }, { Text(pe.nombre) }) }
-            }
-            if (p.partidas.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(partida == null, { partida = null }, { Text("Todas las partidas") })
-                p.partidas.forEach { pa -> FilterChip(partida == pa.codigo, { partida = if (partida == pa.codigo) null else pa.codigo }, { Text(pa.codigo) }) }
-                FilterChip(partida == "", { partida = if (partida == "") null else "" }, { Text("Sin partida") })
-            }
-            if (db.incidencias.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                db.incidencias.forEach { i -> FilterChip(incid == i.id, { incid = if (incid == i.id) null else i.id }, { Text("${i.codigo} ${i.tipo.label}") }) }
-            }
-            SectionLabel("Todas las fotos · ${fotos.size}" + if (selected.isNotEmpty()) " · ${selected.size} seleccionada(s)" else "")
-            if (fotos.size > 1 && selected.isEmpty()) Text(
-                "Mantén pulsada una foto para seleccionar varias (p. ej. para ajustar su fecha y hora).",
-                color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp),
-            )
-        }
-        if (fotos.isEmpty()) item { Centered { Text("Sin fotos con estos filtros.", color = MaterialTheme.ui.secondaryLabel) } }
-        items(fotos.chunked(3), key = { row -> row.first().id }) { row ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { f ->
-                    fun toggle() { selected = if (f.id in selected) selected - f.id else selected + f.id }
-                    PhotoTile(
-                        store, f, db.incidencias, Modifier.weight(1f), selected = f.id in selected,
-                        onLongClick = { toggle() },
-                    ) { if (selected.isNotEmpty()) toggle() else onPhoto(f.id) }
-                }
-                repeat(3 - row.size) { Box(Modifier.weight(1f)) }
             }
         }
     }
-    if (exporting) ExportDialog(container, pid, initialPeriod = per?.id) { exporting = false }
+    if (exporting) ExportDialog(container, pid, initialPeriod = filtros.periodo) { exporting = false }
+    if (tagging) EtiquetarDialog(selected.size, p.etiquetas, onDismiss = { tagging = false }) { poner, quitar ->
+        tagging = false
+        val ids = selected.toList()
+        selected = emptySet()
+        store.launchBackground {
+            val r = runCatching { store.tagPhotos(pid, ids, poner, quitar) }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                r.onSuccess { toast(ctx, "Etiquetas cambiadas en $it foto(s)") }.onFailure { toast(ctx, "Error: ${it.message}") }
+            }
+        }
+    }
+    if (nuevaEtiqueta) EtiquetaNombreDialog("Nueva etiqueta", p.etiquetas, onDismiss = { nuevaEtiqueta = false }) { e ->
+        nuevaEtiqueta = false; scope.launch { store.createEtiqueta(pid, e) }
+    }
+    renombrando?.let { viejo ->
+        EtiquetaNombreDialog("Renombrar «$viejo»", p.etiquetas, inicial = viejo, excepto = viejo, onDismiss = { renombrando = null }) { e ->
+            renombrando = null
+            if (pestana != null && Etiquetas.clave(pestana) == Etiquetas.clave(viejo)) elegirPestana(e)
+            store.launchBackground { store.renameEtiqueta(pid, viejo, e) }
+        }
+    }
     if (adjusting) {
         val sel = db.fotos.filter { it.id in selected }
         fun run(restore: Boolean, ajuste: com.scannerpromax.geo.AjusteFecha?) {
@@ -356,53 +485,92 @@ internal fun GeoProjectScreen(
     }
 }
 
+/** Entrada del menú ⋮ (icono de acento, texto del tema). */
+@Composable
+internal fun MenuEntrada(texto: String, icon: ImageVector, onClick: () -> Unit) {
+    val ui = MaterialTheme.ui
+    DropdownMenuItem(
+        text = { Text(texto, color = ui.label) },
+        leadingIcon = { Icon(icon, contentDescription = null, tint = ui.accent, modifier = Modifier.size(22.dp)) },
+        onClick = onClick,
+    )
+}
+
+/** Filtros extra (plegables desde ⋮): periodo, partida, incidencia, con problema, sin datos. */
+@Composable
+private fun FiltrosBar(p: com.scannerpromax.geo.Proyecto, incs: List<Incidencia>, f: FiltrosGaleria, onChange: (FiltrosGaleria) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(f.periodo == null, { onChange(f.copy(periodo = null)) }, { Text("Todo el tiempo") })
+            p.periodos.forEach { pe -> FilterChip(f.periodo == pe.id, { onChange(f.copy(periodo = if (f.periodo == pe.id) null else pe.id)) }, { Text(pe.nombre) }) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(f.soloProblema, { onChange(f.copy(soloProblema = !f.soloProblema)) }, { Text("Con problema") })
+            FilterChip(f.soloSinDatos, { onChange(f.copy(soloSinDatos = !f.soloSinDatos)) }, { Text("Sin datos") })
+        }
+        if (p.partidas.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(f.partida == null, { onChange(f.copy(partida = null)) }, { Text("Todas las partidas") })
+            p.partidas.forEach { pa -> FilterChip(f.partida == pa.codigo, { onChange(f.copy(partida = if (f.partida == pa.codigo) null else pa.codigo)) }, { Text(pa.codigo) }) }
+            FilterChip(f.partida == "", { onChange(f.copy(partida = if (f.partida == "") null else "")) }, { Text("Sin partida") })
+        }
+        if (incs.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            incs.forEach { i -> FilterChip(f.incidencia == i.id, { onChange(f.copy(incidencia = if (f.incidencia == i.id) null else i.id)) }, { Text("${i.codigo} ${i.tipo.label}") }) }
+        }
+        if (f.activo) TextButton(onClick = { onChange(f.limpiar()) }) { Text("Quitar filtros") }
+    }
+}
+
+/** Botón flotante pequeño y semitransparente ▲▼: toque = ir arriba/abajo; arrastrar = desplazamiento rápido. */
+@Composable
+private fun FastScrollButton(onTop: () -> Unit, onBottom: () -> Unit, onDrag: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    Column(
+        modifier.clip(RoundedCornerShape(50)).background(ui.elevated.copy(alpha = 0.82f))
+            .draggable(rememberDraggableState { onDrag(it) }, Orientation.Vertical),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("▲", color = ui.label, modifier = Modifier.clickable(onClickLabel = "Ir arriba", onClick = onTop).padding(horizontal = 10.dp, vertical = 8.dp))
+        Text("▼", color = ui.label, modifier = Modifier.clickable(onClickLabel = "Ir abajo", onClick = onBottom).padding(horizontal = 10.dp, vertical = 8.dp))
+    }
+}
+
 /** Lotes del proyecto (fotos tomadas seguidas hasta «Siguiente»), el más reciente primero. */
 internal fun recentLotes(fotos: List<GeoPhotoMeta>): List<Pair<String, List<GeoPhotoMeta>>> =
     fotos.filter { it.loteId != null }.groupBy { it.loteId!! }.entries
         .sortedByDescending { e -> e.value.maxOf { it.captureTimeMs } }
         .map { it.key to it.value.sortedBy { f -> f.numero } }
 
-/** Acceso rápido de la carpeta (icono + texto, colores del tema). */
+/**
+ * Miniatura cuadrada de la cuadrícula densa (recortada al centro, sin textos). Encima solo indicadores mínimos:
+ * incidencia/problema (naranja), fecha editada (✎) y «sin datos» (punto naranja). Seleccionada: borde y ✓ de acento.
+ */
 @Composable
-private fun QuickTile(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    val ui = MaterialTheme.ui
-    Column(
-        modifier.clip(RoundedCornerShape(12.dp)).background(ui.card).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        androidx.compose.material3.Icon(icon, contentDescription = null, tint = ui.accent, modifier = Modifier.size(22.dp))
-        Text(text, color = ui.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun PhotoTile(
-    store: GeoPhotoStore, f: GeoPhotoMeta, incs: List<Incidencia>, modifier: Modifier,
+private fun GridTile(
+    store: GeoPhotoStore, f: GeoPhotoMeta, cols: Int, modifier: Modifier,
     selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val ui = MaterialTheme.ui
-    Column(
-        modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) ui.accent else ui.card)
-            .combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(if (selected) 3.dp else 0.dp),
-    ) {
-        Box {
-            FileImage(thumbFile(store, f), Modifier.fillMaxWidth().aspectRatio(1f))
-            if (f.sinDatos) SinDatosBadge(modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
-            if (selected) Text(
-                "✓", color = ui.onAccent, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(50)).background(ui.accent).padding(horizontal = 7.dp, vertical = 2.dp),
-            )
+    val small = GaleriaColumnas.compacta(cols)
+    Box(modifier.aspectRatio(1f).combinedClickable(onLongClick = onLongClick, onClick = onClick)) {
+        GeoThumbImage(thumbFile(store, f), Modifier.fillMaxSize().then(if (selected) Modifier.padding(4.dp).clip(RoundedCornerShape(6.dp)) else Modifier))
+        val marcas = buildList {
+            if (f.incidenciaId != null) add("⚠")
+            if (f.fechaEditada && !small) add("✎")
         }
-        Column(Modifier.padding(6.dp)) {
-            Text(f.codigo + (f.partida?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.ui.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-                fmtDateTime(f.captureTimeMs, f.timeZoneId) + if (f.fechaEditada) " ·✎" else "",
-                style = MaterialTheme.typography.labelSmall, color = if (selected) ui.onAccent else ui.secondaryLabel, maxLines = 1,
-            )
-            val inc = incs.firstOrNull { it.id == f.incidenciaId }
-            if (inc != null) Text("${inc.codigo} ${f.fase?.label.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.orange, maxLines = 1)
-            if (f.mapState == MapState.OFFLINE) Text("Mapa pendiente", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.ui.secondaryLabel)
-        }
+        if (marcas.isNotEmpty()) Text(
+            marcas.joinToString(" "), color = if (f.incidenciaId != null) ProblemOrange else Color.White,
+            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.BottomStart).padding(3.dp).clip(RoundedCornerShape(4.dp))
+                .background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 4.dp),
+        )
+        if (f.sinDatos) Box(
+            Modifier.align(Alignment.TopStart).padding(4.dp).size(if (small) 7.dp else 10.dp).clip(CircleShape).background(ProblemOrange),
+        )
+        if (selected) Box(Modifier.matchParentSize().border(2.dp, ui.accent))
+        if (selected) Text(
+            "✓", color = ui.onAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(CircleShape).background(ui.accent).padding(horizontal = 6.dp, vertical = 1.dp),
+        )
     }
 }
 
@@ -523,185 +691,6 @@ private fun ExportDialog(container: AppContainer, pid: String, initialPeriod: St
             }) { Text("Guardar en Descargas") }
             else TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") }
         },
-    )
-}
-
-// =====================================================================================================  foto
-
-@Composable
-internal fun GeoPhotoScreen(container: AppContainer, pid: String, fid: String, onBack: () -> Unit) {
-    val ctx = LocalContext.current
-    val store = container.geoPhotos
-    val dbs by store.dbs.collectAsState()
-    val db = dbs[pid]
-    val m = db?.fotos?.firstOrNull { it.id == fid } ?: run { Centered { Text("Foto no encontrada") }; return }
-    val p = db.proyecto
-    val scope = rememberCoroutineScope()
-    var showOriginal by rememberSaveable { mutableStateOf(false) }
-    var desc by rememberSaveable(fid) { mutableStateOf(m.descripcion) }
-    var ref by rememberSaveable(fid) { mutableStateOf(m.ref) }
-    var prog by rememberSaveable(fid) { mutableStateOf(m.progresiva) }
-    var tags by rememberSaveable(fid) { mutableStateOf(m.etiquetas.joinToString(", ")) }
-    var partida by rememberSaveable(fid) { mutableStateOf(m.partida) }
-    var incId by rememberSaveable(fid) { mutableStateOf(m.incidenciaId) }
-    var fase by rememberSaveable(fid) { mutableStateOf(m.fase) }
-    var busy by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var cropping by remember { mutableStateOf(false) }
-    var editingDate by remember { mutableStateOf(false) }
-    val processingSet by store.processing.collectAsState()
-    /** Cambia la fecha (o la restaura) y regenera el sello desde el original. */
-    fun changeDate(restore: Boolean, fecha: java.time.LocalDateTime? = null) {
-        busy = true
-        scope.launch {
-            runCatching {
-                if (restore) store.restoreDates(pid, listOf(fid))
-                else store.editDates(pid, listOf(fid), com.scannerpromax.geo.AjusteFecha.Fijar(fecha!!))
-            }.onSuccess { toast(ctx, if (restore) "Fecha original restaurada" else "Fecha y hora actualizadas (sello incluido)") }
-                .onFailure { toast(ctx, "Error: ${it.message}") }
-            busy = false
-        }
-    }
-    val dirty = m.sinDatos || desc != m.descripcion || ref != m.ref || prog != m.progresiva || tags != m.etiquetas.joinToString(", ") ||
-        partida != m.partida || incId != m.incidenciaId || fase != m.fase
-    fun save(restamp: Boolean) {
-        busy = true
-        scope.launch {
-            runCatching {
-                store.updatePhoto(pid, fid, restamp) {
-                    it.copy(
-                        descripcion = desc.trim(), ref = ref.trim(), progresiva = prog.trim(), partida = partida,
-                        etiquetas = tags.split(',').map { t -> t.trim() }.filter { t -> t.isNotEmpty() },
-                        incidenciaId = incId, fase = if (incId == null) null else (fase ?: FaseIncidencia.SEGUIMIENTO),
-                        sinDatos = false,
-                    )
-                }
-            }.onSuccess { toast(ctx, if (restamp) "Guardado y sello actualizado" else "Guardado en los metadatos") }
-                .onFailure { toast(ctx, "Error: ${it.message}") }
-            busy = false
-        }
-    }
-    GeoListScreen(
-        title = m.codigo,
-        subtitle = fmtDateTime(m.captureTimeMs, m.timeZoneId),
-        onBack = onBack,
-        bottom = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !busy && dirty, onClick = { save(false) }, modifier = Modifier.weight(1f)) { Text("Guardar") }
-                OutlinedButton(enabled = !busy, onClick = { save(true) }, modifier = Modifier.weight(1f)) { Text("Guardar y re-estampar") }
-            }
-        },
-    ) {
-        item {
-            val file = if (showOriginal) store.originalFile(m) else thumbFile(store, m)
-            FileImage(file, Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(10.dp)).aspectRatio(4f / 3f), maxPx = 1600, crop = false)
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(!showOriginal, { showOriginal = false }, { Text("Con sello") })
-                FilterChip(showOriginal, { showOriginal = true }, { Text("Original") })
-                TextButton(onClick = { cropping = true }) { Text("Ajustar encuadre") }
-                TextButton(enabled = !busy, onClick = {
-                    // sale del teléfono: lista para el panel (recorte, compresión de Ajustes, sello a esa resolución)
-                    val n = GeoExport.fileName(m, db.incidencias.firstOrNull { it.id == m.incidenciaId })
-                    val stamped = !showOriginal
-                    busy = true
-                    scope.launch {
-                        runCatching {
-                            val dst = File(File(ctx.cacheDir, "share"), "foto_" + m.id + (if (stamped) "_sello" else "") + ".jpg")
-                            store.sharePhoto(pid, fid, stamped, dst)
-                        }.onSuccess { shareFiles(ctx, container, listOf(it to n), "image/jpeg", "Compartir foto") }
-                            .onFailure { toast(ctx, "No se pudo preparar la foto: ${it.message}") }
-                        busy = false
-                    }
-                }) { Text("Compartir") }
-            }
-        }
-        item {
-            if (fid in processingSet) Text("Preparando la foto…", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
-            m.recorte?.let { r ->
-                Text(
-                    "Recorte ${m.formato?.corto ?: ""} ${if (m.recorteManual) "ajustado a mano" else "automático (centrado)"}: " +
-                        "${(r.width * 100).toInt()} % × ${(r.height * 100).toInt()} % del original (que se conserva).",
-                    color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp),
-                )
-            }
-            SectionLabel("Ubicación y hora")
-            Card {
-                val f = m.fix
-                if (f == null) Text("Sin ubicación GPS") else {
-                    val u = f.utm
-                    Text(u.stampLine() + "  WGS84 (zona ${u.zoneHemisphere})", fontWeight = FontWeight.SemiBold)
-                    Text("Lat ${LatLonFormat.decimal(f.lat)}  Lon ${LatLonFormat.decimal(f.lon)}  (${LatLonFormat.dms(f.lat, true)} ${LatLonFormat.dms(f.lon, false)})")
-                    Text(listOfNotNull(
-                        f.altitude?.let { "Alt. ${it.toInt()} m" }, f.accuracyM?.let { "±${it.toInt()} m" },
-                        f.satellitesUsed?.let { "$it satélites" }, "Fuente: ${f.provider}", if (f.lastKnown) "última conocida" else null,
-                        m.headingDeg?.let { "Rumbo ${it.toInt()}°" },
-                    ).joinToString(" · "), color = MaterialTheme.ui.secondaryLabel)
-                }
-                Text("Fecha y hora: ${fmtDateTime(m.captureTimeMs, m.timeZoneId)} (${m.timeZoneId})")
-                if (m.fechaEditada) {
-                    // pequeño indicador: la fecha se editó (el sello no lo muestra; aquí y en los metadatos sí)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "fecha editada", color = MaterialTheme.ui.orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(MaterialTheme.ui.fill).padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                        Text(fechaRealTexto(m), color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(enabled = !busy, onClick = { editingDate = true }) { Text("Editar fecha y hora") }
-                    if (m.fechaEditada) TextButton(enabled = !busy, onClick = { changeDate(restore = true) }) { Text("Restaurar fecha original") }
-                }
-                m.clockDiffMs?.let { d -> if (kotlin.math.abs(d) > 30_000) Text("El reloj del teléfono difería ${d / 1000} s de la hora GPS", color = MaterialTheme.ui.orange) }
-                m.address?.let { Text(it) }
-                if (m.mapState == MapState.OFFLINE) Text("Se estampó sin conexión: «Guardar y re-estampar» con internet añade el mapa.", color = MaterialTheme.ui.secondaryLabel)
-            }
-        }
-        if (m.sinDatos) item {
-            Gap(8)
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                SinDatosBadge()
-                Text("  Foto aún sin datos: rellénalos y pulsa Guardar.", color = MaterialTheme.ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        item {
-            SectionLabel("Datos de la obra (solo en los metadatos, no en la foto)")
-            Card {
-                Text("Partida", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(partida == null, { partida = null }, { Text("Sin partida") })
-                    p.partidas.forEach { pa -> FilterChip(partida == pa.codigo, { partida = pa.codigo }, { Text(pa.codigo) }) }
-                }
-                p.partida(partida)?.nombre?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.ui.secondaryLabel) }
-                OutlinedTextField(ref, { ref = it }, label = { Text("Descripción corta / referencia") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(desc, { desc = it }, label = { Text("Descripción detallada") }, minLines = 4, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(prog, { prog = it }, label = { Text("Progresiva (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(tags, { tags = it }, label = { Text("Etiquetas (separadas por comas)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (db.incidencias.isNotEmpty()) {
-                    Text("Incidencia", fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(incId == null, { incId = null }, { Text("Ninguna") })
-                        db.incidencias.forEach { i -> FilterChip(incId == i.id, { incId = i.id }, { Text("${i.codigo} ${i.tipo.label}") }) }
-                    }
-                    if (incId != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FaseIncidencia.entries.forEach { fa -> FilterChip(fase == fa, { fase = fa }, { Text(fa.label) }) }
-                    }
-                }
-            }
-        }
-        item {
-            Gap(12)
-            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Eliminar foto", color = MaterialTheme.ui.red) }
-        }
-    }
-    if (cropping) CropDialog(store, m, onDismiss = { cropping = false })
-    if (editingDate) EditarFechaDialog(m, onDismiss = { editingDate = false }) { fecha -> editingDate = false; changeDate(restore = false, fecha = fecha) }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text("¿Eliminar ${m.codigo}?") },
-        text = { Text("Se borran la foto con sello y el original. Los números de las demás fotos no cambian.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { store.deletePhoto(pid, fid); onBack() } }) { Text("Eliminar", color = MaterialTheme.ui.red) } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
     )
 }
 
