@@ -197,6 +197,27 @@ class GeoDarkThemeTest {
         if (BuildConfig.LIBRE) assertNotNull(homeTakePhotoAction(GeoPhotoStore.enabled) {}) else assertNull(homeTakePhotoAction(GeoPhotoStore.enabled) {})
     }
 
+    // ------------------------------------------------------------------ pestañas de etiquetas y chips «# Etiqueta»
+
+    private fun pestanas(dark: Boolean) {
+        val bmp = render(dark) {
+            androidx.compose.foundation.layout.Column {
+                PestanasEtiquetas(
+                    pestanas = listOf("MovTierras", "Nivelación"), contadores = mapOf(null to 5, "MovTierras" to 3, "Nivelación" to 2),
+                    seleccion = "MovTierras", onSelect = {}, onRenombrar = {}, onArchivar = {}, onNueva = {},
+                )
+                EtiquetasSelector(listOf(com.scannerpromax.geo.Etiqueta("Encofrado"), com.scannerpromax.geo.Etiqueta("Zanjas")), listOf("Encofrado"), onToggle = {}, onNueva = {})
+            }
+        }
+        val malos = listOf("Todo 5", "MovTierras 3", "Nivelación 2", "# Encofrado", "# Zanjas", "+ Nueva")
+            .map { it to contrastOf(bmp, it) }.filter { it.second < 4.5 }
+        assertTrue("Contraste < 4,5:1 (${if (dark) "oscuro" else "claro"}): " + malos.joinToString { "«${it.first}» %.2f".format(it.second) }, malos.isEmpty())
+    }
+
+    @Test fun pestanasDeEtiquetasLegiblesEnOscuro() = pestanas(dark = true)
+
+    @Test fun pestanasDeEtiquetasLegiblesEnClaro() = pestanas(dark = false)
+
     private companion object {
         val MaterialTheme_onBackgroundDark = Color(0xFFFFFFFF)
     }
