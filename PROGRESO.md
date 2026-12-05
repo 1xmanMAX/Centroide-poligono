@@ -595,3 +595,5 @@ Petición: «Mejora la UI de exportar y añade la opción de exportar las imáge
   barra de selección: contraste ≥ 4,5:1 y elegida rellena de acento ≥ 3:1 frente a las demás, claro y oscuro);
   GeoAndroidTest/GeoCompresionTest adaptados a con_sello/schema 2.
 - Verificado: testDebugUnitTest assembleDebug → 837 tests, 11 omitidos, 0 fallos. Sin cambios en gradle.properties ni versionCode.
+
+- 2026-12-05: libre-geoexport integrado; Libre 1.13.0 (versionCode 15) entregado. 837 tests, 11 omitidos, 0 fallos. Hoja Exportar nueva, exportar/compartir seleccionadas, carpetas con_sello/sin_sello (manifiesto v2).
