@@ -625,3 +625,5 @@ momento y que luzca bien de día y de noche». Notas: /tmp/claude-0/bench/notes_
 - Verificado: testDebugUnitTest assembleDebug → 851 tests (837 + 14 nuevos), 11 omitidos, 0 fallos. Capturas (14, Apariencia
   e Inicio en azul/naranja/verde/grafito/morado, claro/oscuro/AMOLED): /tmp/claude-0/-home-user/fd1fa83a-ce0b-5e57-90bd-06b9887dce8c/scratchpad/temas/.
   Sin cambios en gradle.properties ni versionCode. Sin probar en dispositivo real (Material You real, barras del sistema).
+
+- 2026-12-05: libre-temas integrado; Libre 1.14.0 (versionCode 16) entregado. 851 tests, 11 omitidos, 0 fallos. Ajustes › Apariencia: modo Sistema/Claro/Oscuro, 8 paletas (Azul por defecto), negro puro.
