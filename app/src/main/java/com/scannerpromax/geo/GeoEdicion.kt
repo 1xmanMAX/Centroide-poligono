@@ -34,3 +34,24 @@ sealed interface CambioFoto {
 /** ¿Hay que guardar los textos (lo escrito difiere de lo guardado, sin contar espacios de los extremos)? */
 fun textosCambiados(m: GeoPhotoMeta, ref: String, descripcion: String, progresiva: String): Boolean =
     ref.trim() != m.ref || descripcion.trim() != m.descripcion || progresiva.trim() != m.progresiva
+
+/**
+ * Textos del panel de detalles de UNA foto mientras se escriben (visor). Se guardan solos 700 ms después de dejar de
+ * escribir; si antes se cambia de foto, se cierra el panel o se sale del visor, [alSalir] da el cambio que falta
+ * por guardar (antes se perdía).
+ */
+class BorradorTextos(val fotoId: String, ref: String, descripcion: String, progresiva: String) {
+    var ref: String = ref; private set
+    var descripcion: String = descripcion; private set
+    var progresiva: String = progresiva; private set
+
+    fun poner(ref: String = this.ref, descripcion: String = this.descripcion, progresiva: String = this.progresiva) {
+        this.ref = ref; this.descripcion = descripcion; this.progresiva = progresiva
+    }
+
+    /** Cambio pendiente respecto a lo guardado en [actual] (la foto como está ahora en la base), o null. */
+    fun alSalir(actual: GeoPhotoMeta?): CambioFoto.Textos? {
+        if (actual == null || actual.id != fotoId) return null
+        return if (textosCambiados(actual, ref, descripcion, progresiva)) CambioFoto.Textos(ref, descripcion, progresiva) else null
+    }
+}

@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -291,6 +292,15 @@ private fun DetallesPanel(
     var ref by remember(m.id) { mutableStateOf(m.ref) }
     var desc by remember(m.id) { mutableStateOf(m.descripcion) }
     var prog by remember(m.id) { mutableStateOf(m.progresiva) }
+    // lo escrito y aún sin guardar se guarda al cambiar de foto, cerrar el panel o salir del visor
+    val borrador = remember(m.id) { com.scannerpromax.geo.BorradorTextos(m.id, m.ref, m.descripcion, m.progresiva) }
+    borrador.poner(ref, desc, prog)
+    DisposableEffect(borrador) {
+        onDispose {
+            val fid = borrador.fotoId
+            borrador.alSalir(store.photo(pid, fid))?.let { c -> store.launchBackground { runCatching { store.editPhoto(pid, fid, c) } } }
+        }
+    }
     // textos: se guardan solos al dejar de escribir
     LaunchedEffect(m.id, ref, desc, prog) {
         if (!textosCambiados(m, ref, desc, prog)) return@LaunchedEffect
