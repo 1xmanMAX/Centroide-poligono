@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
@@ -474,6 +475,9 @@ fun ReviewScreen(
     BackHandler(enabled = importing) { importJob?.cancel() }
 
     val d = doc
+    // Capturas que aún se mejoran (se llegó desde la cámara sin esperar): hojas «Procesando…» al final.
+    val pendingMap by com.scannerpromax.ui.camera.PendingCaptures.state.collectAsState()
+    val pendingCaptures = pendingMap[docId] ?: 0
 
     if (showAiRebuild) {
         com.scannerpromax.ui.docgen.AiRebuildSheet(
@@ -527,7 +531,8 @@ fun ReviewScreen(
         subtitle = d?.let { reviewSubtitle(order, it.mode, it.category) },
         pages = order,
         loading = d == null || !loaded,
-        showEmpty = order.isEmpty() && pendingDeletes.isEmpty(),
+        showEmpty = order.isEmpty() && pendingDeletes.isEmpty() && pendingCaptures == 0,
+        pendingCaptures = pendingCaptures,
         gridState = gridState,
         draggingKey = reorder.draggingKey,
         displacementFor = { reorder.displacementFor(it) },
@@ -772,6 +777,8 @@ internal fun ReviewContent(
     loading: Boolean,
     showEmpty: Boolean,
     gridState: LazyGridState,
+    /** Capturas aún en proceso (hojas «Procesando…» al final de la rejilla). */
+    pendingCaptures: Int = 0,
     draggingKey: String?,
     displacementFor: (String) -> Offset?,
     gridGestures: Modifier,
@@ -914,6 +921,9 @@ internal fun ReviewContent(
                         thumbnail = { m -> pageThumbnail(page, index + 1, m) },
                         onClick = { onPageClick(index) },
                     )
+                }
+                items(pendingCaptures, key = { "pending_$it" }, contentType = { "pending" }) { i ->
+                    ProcessingCell(pages.size + i + 1)
                 }
                 item(key = FOOTER_KEY, span = { GridItemSpan(maxLineSpan) }) {
                     Spacer(Modifier.height(FloatingBarContentPadding + navBottom))
@@ -1156,6 +1166,27 @@ private fun PageCell(
     }
 }
 
+/** Hoja de una captura que aún se está mejorando (B8). */
+@Composable
+private fun ProcessingCell(number: Int) {
+    val ui = MaterialTheme.ui
+    val shape = RoundedCornerShape(10.dp)
+    Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "Página $number, procesando" }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(0.72f).clip(shape).background(if (ui.isDark) Color(0xFF2C2C2E) else Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(Modifier.size(26.dp), color = ui.secondaryLabel, strokeWidth = 2.5.dp)
+                Spacer(Modifier.height(10.dp))
+                Text("Procesando…", style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("$number", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = ui.tertiaryLabel)
+    }
+}
+
 /** Miniatura de una página (procesado actual, el mismo que el visor y la exportación). */
 @Composable
 internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, number: Int, modifier: Modifier) {
@@ -1288,7 +1319,7 @@ private class GridReorderState(
     private var initialOffset = Offset.Zero
     private var accumulated by mutableStateOf(Offset.Zero)
 
-    private fun isPageKey(k: Any?) = k is String && k != HEADER_KEY && k != FOOTER_KEY
+    private fun isPageKey(k: Any?) = k is String && k != HEADER_KEY && k != FOOTER_KEY && !k.startsWith("pending_")
 
     fun start(pos: Offset): Boolean {
         val item = gridState.layoutInfo.visibleItemsInfo.firstOrNull {

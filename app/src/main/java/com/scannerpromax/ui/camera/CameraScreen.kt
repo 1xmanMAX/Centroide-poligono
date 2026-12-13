@@ -120,6 +120,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -351,6 +352,13 @@ private fun CameraContent(
     }
 
     var mode by rememberSaveable { mutableStateOf(initialMode) }
+    // B6: en teléfonos la cámara queda fija en vertical; solo giran los iconos y la foto sale con la orientación del móvil
+    // (en DNI no: el marco guía es vertical y la cara se endereza sola con [CardOrientation]).
+    val deviceRotation = rememberCameraDeviceRotation()
+    LaunchedEffect(deviceRotation, mode) {
+        engine.captureRotation = if (mode == ScanMode.ID_CARD || deviceRotation == 0) null
+        else com.scannerpromax.geo.CropMath.surfaceRotation(deviceRotation)
+    }
     var flash by rememberSaveable { mutableStateOf(FlashSetting.OFF) }
     var currentDocId by rememberSaveable { mutableStateOf(docId) }
     // Páginas que ya tenía el documento al abrir la cámara (para volver a escanear una página)
@@ -655,6 +663,23 @@ private fun CameraContent(
         finishing = true
         if (idFront != null) skipBack()
         workScope.launch {
+            // B8: con capturas aún mejorándose se abre la revisión YA (hojas «Procesando…»). Se sigue esperando al volver
+            // a escanear una página (hay que sustituirla) y en la Bóveda (no puede cifrarse un documento a medias).
+            val running = jobs.filter { it.isActive }
+            val earlyId = if (running.isNotEmpty() && replacePageId == null) runCatching { ensureDoc(mode) }.getOrNull() else null
+            if (earlyId != null && !container.documents.isVaultPending(earlyId)) {
+                PendingCaptures.track(earlyId, running) {
+                    // Si fallaron todas y el documento se creó aquí, no queda un documento vacío.
+                    if (createdHere) captureScope.launch {
+                        if (container.documents.get(earlyId)?.pages?.isEmpty() == true) runCatching { container.documents.delete(earlyId) }
+                    }
+                }
+                lifecycleOwner.lifecycle.withStarted {
+                    finishing = false
+                    target(earlyId)
+                }
+                return@launch
+            }
             jobs.toList().joinAll()
             val id = currentDocId
             // Volver a escanear: las páginas nuevas ocupan el lugar de la sustituida, que se borra
@@ -870,6 +895,7 @@ private fun CameraContent(
         ),
     )
 
+    CompositionLocalProvider(LocalCameraIconRotation provides CameraOrientation.iconRotation(deviceRotation)) {
     CameraScaffold(
         topBar = {
             CameraTopBar(
@@ -1022,6 +1048,7 @@ private fun CameraContent(
             )
         },
     )
+    }
 
     if (showDiscard) {
         IosAlert(
