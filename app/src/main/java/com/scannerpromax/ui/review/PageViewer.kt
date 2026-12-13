@@ -269,6 +269,9 @@ internal fun PageViewerDialog(
                     if (live.result != saved) live.load(saved)
                     return@LaunchedEffect
                 }
+                // B18: al pasar páginas no se lanza un OCR por cada una: solo si el usuario se queda en ella (más espera
+                // en gama baja, donde el OCR compite con la interfaz). Cambiar de página cancela esta espera.
+                delay(if (container.deviceTier.isLowRam) 1_500L else 500L)
                 live.status = LiveTextStatus.LOADING
                 val r = try {
                     repo.ensureOcr(docId, page.id)

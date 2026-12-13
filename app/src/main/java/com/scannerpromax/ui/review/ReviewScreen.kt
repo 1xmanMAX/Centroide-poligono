@@ -309,7 +309,7 @@ fun ReviewScreen(
     var bulkMessage by remember { mutableStateOf("") }
     var bulkJob by remember { mutableStateOf<Job?>(null) }
 
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    fun toast(msg: String) = Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show()
 
     fun commitOrder(ids: List<String>) {
         val current = doc?.pages?.map { it.id }?.filter { it !in pendingDeletes }
@@ -398,7 +398,8 @@ fun ReviewScreen(
         if (bulkJob != null) return
         val pages = targets
         if (pages.isEmpty()) return
-        bulkJob = scope.launch {
+        // B17: en el ámbito de la app: salir de la pantalla ya no deja el filtro aplicado a medias (solo «Cancelar»).
+        bulkJob = reviewAppScope.launch {
             bulkProgress = 0f
             var failed = 0
             try {

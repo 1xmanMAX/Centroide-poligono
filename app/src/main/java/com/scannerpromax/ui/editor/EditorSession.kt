@@ -207,6 +207,26 @@ internal class EditorSession(
     private var disposed = false
 
     val hasChanges: Boolean get() = edits != savedEdits
+
+    // B23: cambios sin guardar en disco (sobreviven a la muerte del proceso).
+    private val drafts = EditorDraftStore(java.io.File(container.appContext.filesDir, "editor_unsaved"))
+    /** true si al abrir se recuperaron cambios sin guardar de una sesión anterior (la pantalla lo avisa). */
+    var restoredDraft by mutableStateOf(false)
+        private set
+    private var draftSaveJob: Job? = null
+
+    private fun scheduleDraftSave() {
+        if (loading || disposed) return
+        val base = savedEdits
+        val e = edits
+        draftSaveJob?.cancel()
+        draftSaveJob = scope.launch {
+            delay(800)
+            withContext(Dispatchers.IO) {
+                if (e == base) drafts.clear(docId, pageId) else drafts.write(docId, pageId, base, e)
+            }
+        }
+    }
     val sourceWidth: Int get() = source?.width ?: 0
     val sourceHeight: Int get() = source?.height ?: 0
 
@@ -215,8 +235,16 @@ internal class EditorSession(
             try {
                 val p = container.documents.getPage(docId, pageId) ?: throw IOException("Página no encontrada")
                 page = p
-                edits = p.edits
                 savedEdits = p.edits
+                val recovered = withContext(Dispatchers.IO) { drafts.prune(); drafts.take(docId, pageId, p.edits) }
+                if (recovered != null) {
+                    // Deshacer vuelve a lo guardado.
+                    history.record(p.edits, "draft", android.os.SystemClock.uptimeMillis())
+                    history.breakMerge()
+                    syncHistoryFlags()
+                    restoredDraft = true
+                }
+                edits = recovered ?: p.edits
                 // 1) Lo primero que se ve: el procesado guardado (resultado final real), decodificado a la resolución
                 //    de pantalla en ~100-300 ms. Nada de reprocesar al abrir.
                 val processed = withContext(Dispatchers.IO) { container.documents.processedFileIfReady(docId, p) }
@@ -295,6 +323,7 @@ internal class EditorSession(
             newEdits.copy(photoZones = PhotoZoneMath.remapQuad(newEdits.photoZones, old, newEdits, p?.width ?: sourceWidth, p?.height ?: sourceHeight))
         } else newEdits
         if (refresh) requestPreview()
+        scheduleDraftSave()
     }
 
     fun requestPreview() {
@@ -817,6 +846,8 @@ internal class EditorSession(
             withContext(Dispatchers.Default) { work.withLock { processor.clearPreviewCache() } }
             val saved = container.documents.updateEdits(docId, pageId, edits)
             savedEdits = edits
+            draftSaveJob?.cancel()
+            withContext(Dispatchers.IO) { drafts.clear(docId, pageId) }
             page = saved
             withContext(Dispatchers.IO) { container.documents.processedFileIfReady(docId, saved) }?.let { finalFiles[edits] = it }
             return true
@@ -834,6 +865,8 @@ internal class EditorSession(
         if (disposed) return
         disposed = true
         scope.cancel()
+        // Salir del editor (guardando o descartando) es decisión del usuario: el borrador ya no hace falta.
+        drafts.let { d -> CoroutineScope(Dispatchers.IO).launch { d.clear(docId, pageId) } }
         // Borradores del render final que no se guardaron (los del procesado actual se conservan).
         if (finalFiles.size > 1 || draftEdits != null) {
             val repo = container.documents

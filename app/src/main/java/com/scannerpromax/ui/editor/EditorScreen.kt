@@ -384,6 +384,9 @@ fun EditorScreen(
     }
     BackHandler { requestExit() }
 
+    LaunchedEffect(session.restoredDraft) {
+        if (session.restoredDraft) toast("Se recuperaron los cambios sin guardar (Deshacer vuelve a lo guardado)")
+    }
     LaunchedEffect(session.loadError) {
         session.loadError?.let { toast(it); onBack() }
     }
