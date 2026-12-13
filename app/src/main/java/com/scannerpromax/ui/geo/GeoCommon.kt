@@ -81,6 +81,7 @@ internal fun GeoListScreen(
         LargeTitleHeader(
             title = title, onBack = onBack, subtitle = subtitle, actions = actions,
             titleStyle = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
+            compact = compact,
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(

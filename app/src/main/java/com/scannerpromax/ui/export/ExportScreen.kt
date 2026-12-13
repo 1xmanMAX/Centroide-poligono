@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -694,6 +695,187 @@ internal fun ExportSheetContent(
         ExportKind.DOCX -> ".docx"
     }
 
+    // Poca altura (móvil en horizontal): hoja ancha en dos columnas, resumen + formato + botones a la izquierda y las
+    // opciones desplazables a la derecha (antes solo se veía la primera fila antes de los botones).
+    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
+    val summary: @Composable () -> Unit = {
+        // Miniaturas + nombre del documento
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            val shown = pages.take(3)
+            shown.forEachIndexed { i, p ->
+                Box(
+                    Modifier
+                        .padding(end = 10.dp)
+                        .size(width = 54.dp, height = 72.dp)
+                        .shadow(2.dp, RoundedCornerShape(6.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (ui.isDark) Color(0xFF2C2C2E) else Color.White),
+                ) {
+                    thumbnail(p, i, Modifier.fillMaxSize())
+                    if (i == shown.lastIndex && pages.size > shown.size) {
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                            Text("+${pages.size - shown.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(title ?: "Cargando…", style = MaterialTheme.typography.titleSmall, color = ui.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (totalPages != null) ExportSelection.label(pages.size, totalPages) else pagesLabel(pages.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (totalPages != null && pages.size != totalPages) ui.accent else ui.secondaryLabel,
+                )
+            }
+        }
+    }
+    val kindSelector: @Composable () -> Unit = {
+        SegmentedControl(
+            options = ExportKindLabels,
+            selectedIndex = kind.ordinal,
+            onSelect = { onKind(ExportKind.entries[it]) },
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = if (compact) 12.dp else 18.dp),
+        )
+    }
+    val options: @Composable ColumnScope.() -> Unit = {
+        // ------------------------------------------------ grupo principal
+        val notes = buildList {
+            if (estimateBytes != null) {
+                add("Tamaño estimado: ≈ ${formatBytes(estimateBytes)}" + if (showQuality) " · ${quality.resolutionLabel}" else "")
+            }
+            if (showQuality) add(quality.hint)
+            if (isPdf && textMode == PdfTextMode.RECONSTRUIDO && aiPages >= 0 && pages.isNotEmpty()) {
+                val total = pages.size
+                add(
+                    when {
+                        aiPages == 0 -> "Ninguna página está reconocida con IA todavía: se exportarán como imagen. " +
+                            "Reconócelas con IA para obtener el texto real con la misma disposición."
+                        aiPages < total -> "${missingAiMessage(total - aiPages).replaceFirstChar { it.uppercase() }}. " +
+                            "Las otras $aiPages se reconstruyen con texto real."
+                        else -> "Todas las páginas se reconstruyen con texto real, tablas y la misma disposición."
+                    },
+                )
+            }
+            if (isPdf && textMode.needsOcr && missingOcr > 0) {
+                add(
+                    if (missingOcr == 1) "Se reconocerá el texto de 1 página automáticamente al exportar."
+                    else "Se reconocerá el texto de $missingOcr páginas automáticamente al exportar.",
+                )
+            }
+            if (isText) {
+                add(
+                    "Incluye el texto reconocido de todas las páginas (con tus correcciones). " +
+                        if (missingOcr > 0) "Las $missingOcr páginas sin reconocer se procesarán ahora." else "Todo el texto está listo.",
+                )
+            }
+        }
+        InsetGroup(
+            modifier = Modifier.padding(top = if (compact) 10.dp else 20.dp),
+            separatorInset = SeparatorInsetPlain,
+            footer = notes.joinToString("\n").ifEmpty { null },
+        ) {
+            if (isPdf) {
+                item { NavigationRow("Texto en el PDF", { picker = ExportSheetPicker.TEXT_MODE }, value = textModeShort(textMode)) }
+                if (textMode == PdfTextMode.BUSCABLE_CON_TEXTO) {
+                    item { NavigationRow("Páginas de texto", { picker = ExportSheetPicker.PLACEMENT }, value = textPlacement.label) }
+                }
+            }
+            if (showQuality) {
+                item { NavigationRow("Calidad", { picker = ExportSheetPicker.QUALITY }, value = quality.label) }
+            }
+            item {
+                NavigationRow("Nombre", { editingName = true }, value = (fileName.ifBlank { title ?: "" }) + ext)
+            }
+        }
+
+        // ------------------------------------------------ reconstruir con IA (Word / PDF editable)
+        if (onAiRebuild != null && (isPdf || kind == ExportKind.DOCX)) {
+            InsetGroup(
+                modifier = Modifier.padding(top = 22.dp),
+                footer = "La IA en la nube vuelve a escribir el documento: mismo texto, títulos, tablas reales e imágenes.",
+            ) {
+                item { NavigationRow("Reconstruir con IA", onAiRebuild, icon = AppIcons.Sparkles, iconTint = ui.accent, enabled = !busy) }
+            }
+        }
+
+        // ------------------------------------------------ contraseña y más opciones
+        val showMore = (isPdf && textMode.hasImages) || kind == ExportKind.IMAGES
+        if (isPdf || showMore) {
+            InsetGroup(
+                modifier = Modifier.padding(top = 22.dp),
+                separatorInset = SeparatorInsetPlain,
+                footer = if (isPdf && usePassword) "Pedirá la contraseña al abrir el PDF (mínimo 4 caracteres)." else null,
+            ) {
+                if (isPdf && textMode.hasImages) {
+                    item {
+                        ToggleRow(
+                            "Optimizar tamaño",
+                            optimizeSize,
+                            onOptimizeSize,
+                            subtitle = if (quality == ExportQuality.MAX) "Sin pérdida: misma imagen, archivo más ligero"
+                            else "Misma resolución y calidad visual, archivo más ligero",
+                        )
+                    }
+                }
+                if (isPdf) {
+                    item { ToggleRow("Proteger con contraseña", usePassword, onUsePassword) }
+                    if (usePassword) {
+                        item {
+                            PasswordRow(password, onPassword, showPassword, onShowPassword)
+                        }
+                    }
+                }
+                if (showMore) {
+                    item {
+                        NavigationRow(
+                            "Más opciones",
+                            {
+                                picker = if (isPdf) ExportSheetPicker.PAGE_SIZE else ExportSheetPicker.IMAGE_FORMAT
+                            },
+                            value = if (isPdf) "Tamaño: ${pageSize.label}" else "Formato: ${imageFormat.label}",
+                        )
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------ tarjetas de resultado
+        if (lastSaved != null) {
+            ResultCard(
+                icon = AppIcons.Check,
+                tint = ui.green,
+                text = lastSaved,
+            ) {
+                if (canOpenSaved) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryCapsuleButton("Abrir", onClick = onOpenSaved, tonal = true, height = 40.dp, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
+                        PrimaryCapsuleButton("Compartir", onClick = onShareSaved, icon = AppIcons.Share, tonal = true, height = 40.dp, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        if (ocrWarningCount != null) {
+            ResultCard(icon = AppIcons.Info, tint = ui.orange, text = missingTextMessage(ocrWarningCount)) {
+                PrimaryCapsuleButton("Reintentar", onClick = onRetry, enabled = !busy, tonal = true, height = 40.dp, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+    val buttons: @Composable () -> Unit = {
+        // ------------------------------------------------ Guardar | Compartir
+        val enabled = pages.isNotEmpty() && !busy
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // El destino (Descargas / Galería) se indica en la tarjeta de éxito.
+            PrimaryCapsuleButton("Guardar", onClick = onSave, enabled = enabled, tonal = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+            PrimaryCapsuleButton("Compartir", onClick = onShare, enabled = enabled, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+        }
+    }
+
     // Fondo atenuado detrás de la hoja (simula la pantalla anterior) y la hoja con esquinas de 14 dp.
     Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
         Column(
@@ -702,195 +884,47 @@ internal fun ExportSheetContent(
                 .align(Alignment.TopCenter)
                 .fillMaxHeight()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .widthIn(max = 640.dp)
+                .widthIn(max = if (compact) 900.dp else 640.dp)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(top = 10.dp)
+                .padding(top = if (compact) 4.dp else 10.dp)
                 .clip(SheetShape)
                 .background(ui.groupedBackground),
         ) {
             SheetHeader(title = "Exportar", onCancel = onCancel)
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    // imePadding antes del scroll: reduce el área visible para que el campo enfocado quede a la vista.
-                    .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 16.dp),
-            ) {
-                // Miniaturas + nombre del documento
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val shown = pages.take(3)
-                    shown.forEachIndexed { i, p ->
-                        Box(
-                            Modifier
-                                .padding(end = 10.dp)
-                                .size(width = 54.dp, height = 72.dp)
-                                .shadow(2.dp, RoundedCornerShape(6.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (ui.isDark) Color(0xFF2C2C2E) else Color.White),
-                        ) {
-                            thumbnail(p, i, Modifier.fillMaxSize())
-                            if (i == shown.lastIndex && pages.size > shown.size) {
-                                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                                    Text("+${pages.size - shown.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
+            if (compact) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.weight(0.44f).fillMaxHeight()) {
+                        summary()
+                        kindSelector()
+                        Spacer(Modifier.weight(1f))
+                        buttons()
                     }
-                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                        Text(title ?: "Cargando…", style = MaterialTheme.typography.titleSmall, color = ui.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            if (totalPages != null) ExportSelection.label(pages.size, totalPages) else pagesLabel(pages.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (totalPages != null && pages.size != totalPages) ui.accent else ui.secondaryLabel,
-                        )
-                    }
+                    Column(
+                        Modifier
+                            .weight(0.56f)
+                            .fillMaxHeight()
+                            .imePadding()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 16.dp)
+                            .navigationBarsPadding(),
+                    ) { options() }
                 }
-
-                SegmentedControl(
-                    options = ExportKindLabels,
-                    selectedIndex = kind.ordinal,
-                    onSelect = { onKind(ExportKind.entries[it]) },
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp),
-                )
-
-                // ------------------------------------------------ grupo principal
-                val notes = buildList {
-                    if (estimateBytes != null) {
-                        add("Tamaño estimado: ≈ ${formatBytes(estimateBytes)}" + if (showQuality) " · ${quality.resolutionLabel}" else "")
-                    }
-                    if (showQuality) add(quality.hint)
-                    if (isPdf && textMode == PdfTextMode.RECONSTRUIDO && aiPages >= 0 && pages.isNotEmpty()) {
-                        val total = pages.size
-                        add(
-                            when {
-                                aiPages == 0 -> "Ninguna página está reconocida con IA todavía: se exportarán como imagen. " +
-                                    "Reconócelas con IA para obtener el texto real con la misma disposición."
-                                aiPages < total -> "${missingAiMessage(total - aiPages).replaceFirstChar { it.uppercase() }}. " +
-                                    "Las otras $aiPages se reconstruyen con texto real."
-                                else -> "Todas las páginas se reconstruyen con texto real, tablas y la misma disposición."
-                            },
-                        )
-                    }
-                    if (isPdf && textMode.needsOcr && missingOcr > 0) {
-                        add(
-                            if (missingOcr == 1) "Se reconocerá el texto de 1 página automáticamente al exportar."
-                            else "Se reconocerá el texto de $missingOcr páginas automáticamente al exportar.",
-                        )
-                    }
-                    if (isText) {
-                        add(
-                            "Incluye el texto reconocido de todas las páginas (con tus correcciones). " +
-                                if (missingOcr > 0) "Las $missingOcr páginas sin reconocer se procesarán ahora." else "Todo el texto está listo.",
-                        )
-                    }
-                }
-                InsetGroup(
-                    modifier = Modifier.padding(top = 20.dp),
-                    separatorInset = SeparatorInsetPlain,
-                    footer = notes.joinToString("\n").ifEmpty { null },
+            } else {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        // imePadding antes del scroll: reduce el área visible para que el campo enfocado quede a la vista.
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 16.dp),
                 ) {
-                    if (isPdf) {
-                        item { NavigationRow("Texto en el PDF", { picker = ExportSheetPicker.TEXT_MODE }, value = textModeShort(textMode)) }
-                        if (textMode == PdfTextMode.BUSCABLE_CON_TEXTO) {
-                            item { NavigationRow("Páginas de texto", { picker = ExportSheetPicker.PLACEMENT }, value = textPlacement.label) }
-                        }
-                    }
-                    if (showQuality) {
-                        item { NavigationRow("Calidad", { picker = ExportSheetPicker.QUALITY }, value = quality.label) }
-                    }
-                    item {
-                        NavigationRow("Nombre", { editingName = true }, value = (fileName.ifBlank { title ?: "" }) + ext)
-                    }
+                    summary()
+                    kindSelector()
+                    options()
                 }
-
-                // ------------------------------------------------ reconstruir con IA (Word / PDF editable)
-                if (onAiRebuild != null && (isPdf || kind == ExportKind.DOCX)) {
-                    InsetGroup(
-                        modifier = Modifier.padding(top = 22.dp),
-                        footer = "La IA en la nube vuelve a escribir el documento: mismo texto, títulos, tablas reales e imágenes.",
-                    ) {
-                        item { NavigationRow("Reconstruir con IA", onAiRebuild, icon = AppIcons.Sparkles, iconTint = ui.accent, enabled = !busy) }
-                    }
-                }
-
-                // ------------------------------------------------ contraseña y más opciones
-                val showMore = (isPdf && textMode.hasImages) || kind == ExportKind.IMAGES
-                if (isPdf || showMore) {
-                    InsetGroup(
-                        modifier = Modifier.padding(top = 22.dp),
-                        separatorInset = SeparatorInsetPlain,
-                        footer = if (isPdf && usePassword) "Pedirá la contraseña al abrir el PDF (mínimo 4 caracteres)." else null,
-                    ) {
-                        if (isPdf && textMode.hasImages) {
-                            item {
-                                ToggleRow(
-                                    "Optimizar tamaño",
-                                    optimizeSize,
-                                    onOptimizeSize,
-                                    subtitle = if (quality == ExportQuality.MAX) "Sin pérdida: misma imagen, archivo más ligero"
-                                    else "Misma resolución y calidad visual, archivo más ligero",
-                                )
-                            }
-                        }
-                        if (isPdf) {
-                            item { ToggleRow("Proteger con contraseña", usePassword, onUsePassword) }
-                            if (usePassword) {
-                                item {
-                                    PasswordRow(password, onPassword, showPassword, onShowPassword)
-                                }
-                            }
-                        }
-                        if (showMore) {
-                            item {
-                                NavigationRow(
-                                    "Más opciones",
-                                    {
-                                        picker = if (isPdf) ExportSheetPicker.PAGE_SIZE else ExportSheetPicker.IMAGE_FORMAT
-                                    },
-                                    value = if (isPdf) "Tamaño: ${pageSize.label}" else "Formato: ${imageFormat.label}",
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // ------------------------------------------------ tarjetas de resultado
-                if (lastSaved != null) {
-                    ResultCard(
-                        icon = AppIcons.Check,
-                        tint = ui.green,
-                        text = lastSaved,
-                    ) {
-                        if (canOpenSaved) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PrimaryCapsuleButton("Abrir", onClick = onOpenSaved, tonal = true, height = 40.dp, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
-                                PrimaryCapsuleButton("Compartir", onClick = onShareSaved, icon = AppIcons.Share, tonal = true, height = 40.dp, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-                if (ocrWarningCount != null) {
-                    ResultCard(icon = AppIcons.Info, tint = ui.orange, text = missingTextMessage(ocrWarningCount)) {
-                        PrimaryCapsuleButton("Reintentar", onClick = onRetry, enabled = !busy, tonal = true, height = 40.dp, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-
-            // ------------------------------------------------ Guardar | Compartir
-            val enabled = pages.isNotEmpty() && !busy
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // El destino (Descargas / Galería) se indica en la tarjeta de éxito.
-                PrimaryCapsuleButton("Guardar", onClick = onSave, enabled = enabled, tonal = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
-                PrimaryCapsuleButton("Compartir", onClick = onShare, enabled = enabled, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                buttons()
             }
         }
         overlays()

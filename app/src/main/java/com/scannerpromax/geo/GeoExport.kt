@@ -493,11 +493,16 @@ object EstimacionTamano {
         return antes to despues
     }
 
-    /** «~48 MB → ~9 MB», o «~48 MB» si no cambia (Original sin IA). */
+    /**
+     * Tamaño estimado del ZIP: «~9 MB · ahorra ~39 MB (−81 %)» si se comprime, o solo «~48 MB» si queda igual o
+     * mayor (Original, copias para IA): antes «~4,0 MB → ~4,8 MB» confundía porque parecía que el tamaño subía.
+     */
     fun texto(antesDespues: Pair<Long, Long>): String {
         val (a, d) = antesDespues
-        val ma = ResumenCompresion.mb(a); val md = ResumenCompresion.mb(d)
-        return if (ma == md) "~$ma" else "~$ma → ~$md"
+        val md = ResumenCompresion.mb(d)
+        if (d >= a || ResumenCompresion.mb(a) == md) return "~$md"
+        val pct = Math.round(100.0 * (a - d) / a).toInt()
+        return "~$md · ahorra ~${ResumenCompresion.mb(a - d)}" + if (pct > 0) " (−$pct %)" else ""
     }
 }
 

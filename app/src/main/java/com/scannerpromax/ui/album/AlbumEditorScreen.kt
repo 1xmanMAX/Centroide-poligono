@@ -294,6 +294,10 @@ internal fun AlbumEditorScreen(
         // B29: en horizontal (o tablet apaisada) tira de hojas a la izquierda, hoja en el centro y acciones en un rail.
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             val wide = maxWidth > maxHeight * 1.05f
+            // Móvil en horizontal: las acciones del rail van en dos columnas (en una sola se cortaban) y la barra
+            // superior es más baja.
+            val shortH = maxHeight < 440.dp
+            val railGrid = wide && shortH
             val sheetArea: @Composable (Modifier) -> Unit = { m ->
             // ---------------------------------------------------------- hoja
             Box(m) {
@@ -330,7 +334,7 @@ internal fun AlbumEditorScreen(
                     val st = selected.sticker
                     fun slotOp(f: (AlbumSlot) -> AlbumSlot) = commit(AlbumOps.updateSlot(pages, pid, sid, f))
                     var more by remember(sid) { mutableStateOf(false) }
-                    ActionRow(vertical) {
+                    ActionRow(vertical, grid = railGrid) {
                         Action(AppIcons.Camera, if (st == null) "Escanear" else "Reescanear", highlight = true) { onScanSlot(pid, sid) }
                         Action(AppIcons.Gallery, "Galería") {
                             gallerySlot = pid to sid
@@ -378,7 +382,7 @@ internal fun AlbumEditorScreen(
                         }
                     }
                 } else {
-                    ActionRow(vertical) {
+                    ActionRow(vertical, grid = railGrid) {
                         Action(AppIcons.Plus, "Recuadro", highlight = true) { showSize = "" }
                         Action(AppIcons.RotateRight, "Girar hoja") { commit(AlbumOps.updatePage(pages, pid) { AlbumGeometry.rotatePage(it, true) }) }
                         Action(AppIcons.Gallery, "Fondo") { bgMode = "bg"; bgPickerFor = "bg" }
@@ -433,14 +437,15 @@ internal fun AlbumEditorScreen(
             }
         Column(Modifier.fillMaxSize()) {
             // ---------------------------------------------------------- barra superior
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (shortH) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconCircleButton(AppIcons.Back, "Atrás", onClick = exit, modifier = Modifier.minimumInteractiveComponentSize())
+                // En vertical caben 4 botones a la derecha: el título pasa a dos líneas en vez de cortarse en una.
                 Text(
                     a?.title ?: "Álbum",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = ui.label,
-                    maxLines = 1,
+                    maxLines = if (wide) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clickable(role = Role.Button, onClickLabel = "Renombrar") { showRename = true },
                 )
@@ -456,7 +461,7 @@ internal fun AlbumEditorScreen(
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     stripColumn()
                     sheetArea(Modifier.weight(1f).fillMaxHeight())
-                    Box(Modifier.width(104.dp).fillMaxHeight()) { actionsArea(true) }
+                    Box(Modifier.width(if (railGrid) 160.dp else 104.dp).fillMaxHeight()) { actionsArea(true) }
                 }
             } else {
                 sheetArea(Modifier.weight(1f).fillMaxWidth())
@@ -667,9 +672,17 @@ internal object StickerCachePolicy {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ActionRow(vertical: Boolean = false, content: @Composable ActionRowScope.() -> Unit) {
-    if (vertical) {
+private fun ActionRow(vertical: Boolean = false, grid: Boolean = false, content: @Composable ActionRowScope.() -> Unit) {
+    if (vertical && grid) {
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterVertically),
+            maxItemsInEachRow = 2,
+        ) { ActionRowScope.content() }
+    } else if (vertical) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

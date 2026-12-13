@@ -93,6 +93,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.Icon
+import com.scannerpromax.ui.components.AppIcons
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -713,13 +718,13 @@ private fun InAppGeoCamera(
             val top: @Composable () -> Unit = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RoundIcon("✕", "Cerrar", onClick = onClose)
+                        RoundIcon(AppIcons.Close, "Cerrar", onClick = onClose)
                         Spacer(Modifier.weight(1f, fill = !landscape))
-                        if (nightAvailable) RoundIcon("☾", if (night) "Quitar el modo noche" else "Modo noche", active = night) {
+                        if (nightAvailable) RoundIcon(AppIcons.Moon, if (night) "Quitar el modo noche" else "Modo noche", active = night) {
                             nocheManual = !night
                         }
                         if (hasFlash) RoundIcon(
-                            when (flash) { FlashSetting.OFF -> "⚡̸"; FlashSetting.AUTO -> "⚡A"; else -> "⚡" },
+                            com.scannerpromax.ui.camera.flashIcon(flash),
                             flash.label, active = flash == FlashSetting.ON,
                         ) {
                             flash = CamaraUi.siguienteFlash(flash)
@@ -758,7 +763,7 @@ private fun InAppGeoCamera(
             }
             val last: @Composable () -> Unit = { LastShotThumb(store, fotos.lastOrNull(), n, processing, onReview) }
             val nativeButton: @Composable () -> Unit = {
-                if (nativa.disponible) RoundIcon("📱", "Cámara del teléfono (HDR, noche…)", big = true, onClick = nativa.abrir)
+                if (nativa.disponible) RoundIcon(AppIcons.Phone, "Cámara del teléfono (HDR, noche…)", big = true, onClick = nativa.abrir)
             }
             if (!landscape) {
                 Column(
@@ -839,14 +844,16 @@ private fun GpsInfoDialog(tracker: GeoLocationTracker, onDismiss: () -> Unit) {
 
 /** Botón redondo translúcido con un símbolo (sobre la imagen de la cámara). */
 @Composable
-internal fun RoundIcon(symbol: String, label: String, active: Boolean = false, big: Boolean = false, onClick: () -> Unit) {
+internal fun RoundIcon(icon: ImageVector, label: String, active: Boolean = false, big: Boolean = false, onClick: () -> Unit) {
+    // Iconos vectoriales (antes emojis ✕ ☾ ⚡A 📱, que cambiaban según el teléfono), como en la cámara del escáner.
     Box(
         Modifier.size(if (big) 48.dp else 40.dp).clip(CircleShape)
-            .background(if (active) Color(0xFFFFD60A) else Color.Black.copy(alpha = 0.45f))
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+            .background(if (active) com.scannerpromax.ui.camera.CameraYellow else Color.Black.copy(alpha = 0.45f))
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Text(symbol, color = if (active) Color.Black else Color.White, fontSize = if (big) 20.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(icon, contentDescription = null, tint = if (active) Color.Black else Color.White, modifier = Modifier.size(if (big) 22.dp else 18.dp))
     }
 }
 

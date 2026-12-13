@@ -182,7 +182,9 @@ class GeoExportAlcanceTest {
         assertEquals(antesAmbas, a2); assertTrue(d2 > despuesAmbas)
         // Original sin IA: mismo tamaño → un solo número
         assertEquals("~34 MB", EstimacionTamano.texto(EstimacionTamano.total(copias, ExportVariant.BOTH, CompresionExport.ORIGINAL, false)))
-        assertEquals("~34 MB → ~8,4 MB", EstimacionTamano.texto(antesAmbas to despuesAmbas))
+        assertEquals("~8,4 MB · ahorra ~26 MB (−75 %)", EstimacionTamano.texto(antesAmbas to despuesAmbas))
+        // mayor o igual (p. ej. copias para IA con Original): solo el resultado, sin flecha que suba
+        assertEquals("~4,8 MB", EstimacionTamano.texto(4_194_304L to 5_033_165L))
     }
 
     // ------------------------------------------------------------------ nombre del ZIP

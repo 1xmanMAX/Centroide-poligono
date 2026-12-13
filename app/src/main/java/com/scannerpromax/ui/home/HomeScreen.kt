@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -597,12 +598,33 @@ internal fun HomeContent(
                         onSelectAll = onSelectAll,
                         onCancel = onExitSelection,
                     )
+                } else if (compactHeight) {
+                    // Poca altura (móvil en horizontal): título, búsqueda y ••• en una sola fila.
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Documentos",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ui.label,
+                            maxLines = 1,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        SearchField(
+                            query = query,
+                            onQueryChange = onQueryChange,
+                            placeholder = "Buscar documentos o texto",
+                            modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                        )
+                        Box {
+                            IconCircleButton(AppIcons.More, contentDescription = "Más opciones", onClick = { menuOpen = true })
+                            MoreMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, groups = menuGroups)
+                        }
+                    }
                 } else {
                     LargeTitleHeader(
                         title = "Documentos",
                         // El margen lateral ya lo da la lista.
                         horizontalPadding = 0.dp,
-                        titleStyle = if (compactHeight) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
+                        titleStyle = MaterialTheme.typography.displaySmall,
                         actions = {
                             Box {
                                 IconCircleButton(AppIcons.More, contentDescription = "Más opciones", onClick = { menuOpen = true })
@@ -612,7 +634,7 @@ internal fun HomeContent(
                     )
                 }
             }
-            if (!selecting) fullItem("search") {
+            if (!selecting && !compactHeight) fullItem("search") {
                 SearchField(
                     query = query,
                     onQueryChange = onQueryChange,
@@ -620,11 +642,18 @@ internal fun HomeContent(
                     modifier = Modifier.padding(top = if (compactHeight) 8.dp else 14.dp),
                 )
             }
-            if (folders.isNotEmpty() && !selecting) fullItem("folders") {
-                FolderChips(folders, folder, onFolderChange, Modifier.padding(top = 6.dp))
+            // Poca altura: carpetas y Bóveda comparten fila (la Bóveda como píldora con candado al final).
+            val vaultInline = compactHeight && onVault != null && !searching && !selecting
+            if ((folders.isNotEmpty() || vaultInline) && !selecting) fullItem("folders") {
+                if (vaultInline) {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (folders.isNotEmpty()) FolderChips(folders, folder, onFolderChange, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                        VaultPill(onVault!!, Modifier.padding(start = 8.dp))
+                    }
+                } else FolderChips(folders, folder, onFolderChange, Modifier.padding(top = 6.dp))
             }
             // Bóveda: carpeta con candado (sus documentos nunca salen en la lista ni en la búsqueda)
-            if (onVault != null && !searching && !selecting) fullItem("vault") {
+            if (onVault != null && !searching && !selecting && !vaultInline) fullItem("vault") {
                 VaultEntry(onVault, compact = compactHeight, modifier = Modifier.padding(top = if (folders.isEmpty()) 14.dp else 6.dp))
             }
             // Obras (Foto GPS): carpetas con el nombre grande; al buscar, solo las que coinciden
@@ -639,7 +668,7 @@ internal fun HomeContent(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = if (compactHeight) 12.dp else 20.dp, bottom = 14.dp),
+                            .padding(top = if (compactHeight) 6.dp else 20.dp, bottom = if (compactHeight) 8.dp else 14.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
@@ -918,6 +947,28 @@ private const val SEARCH_DEBOUNCE_MS = 150L
 
 private fun LazyGridScope.fullItem(key: String, content: @Composable () -> Unit) {
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
+}
+
+/** Bóveda en Inicio con poca altura: píldora «candado · Bóveda» en la fila de carpetas. */
+@Composable
+private fun VaultPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    Row(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClickLabel = "Abrir la Bóveda", onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(ui.card).padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Bóveda", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = ui.label)
+        }
+    }
 }
 
 /** Entrada de la Bóveda en Inicio: fila tipo carpeta con candado (más baja con poca altura, p. ej. en horizontal). */

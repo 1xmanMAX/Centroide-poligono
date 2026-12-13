@@ -14,6 +14,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -152,6 +153,9 @@ import kotlin.math.roundToInt
 internal val EditorMaxPanelWidth = 600.dp
 
 /** Disposición del editor (lógica pura). */
+/** Panel lateral de tablet (alto de sobra): miniaturas de filtros más grandes. */
+internal val LocalEditorRoomy = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 internal object EditorLayout {
     /** ¿Dos paneles? Más ancho que alto (móvil en horizontal, tablet apaisada). */
     fun isWide(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp * 1.05f
@@ -176,6 +180,7 @@ internal fun EditorFrame(
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         val wide = EditorLayout.isWide(maxWidth.value, maxHeight.value)
         val sideW = EditorLayout.sidePanelWidth(maxWidth.value).dp
+        val roomy = wide && maxHeight >= 560.dp
         Column(Modifier.fillMaxSize()) {
             topBar()
             if (wide) {
@@ -184,7 +189,28 @@ internal fun EditorFrame(
                         preview(Modifier.weight(1f).fillMaxWidth())
                         hint()
                     }
-                    Column(
+                    if (roomy) {
+                        // Tablet: las pestañas arriba y el panel de la herramienta debajo, más grande y en una tarjeta
+                        // (antes, con el panel centrado en vertical y las piezas de móvil, el lateral quedaba casi vacío).
+                        CompositionLocalProvider(LocalEditorRoomy provides true) {
+                            Column(
+                                Modifier.width(sideW).fillMaxHeight().navigationBarsPadding().padding(end = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                tools(true)
+                                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 16.dp)) {
+                                    Column(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.06f))
+                                            .padding(vertical = 20.dp, horizontal = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        idChips()
+                                        panel()
+                                    }
+                                }
+                            }
+                        }
+                    } else Column(
                         Modifier.width(sideW).fillMaxHeight().navigationBarsPadding(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -1153,16 +1179,17 @@ private fun FiltersPanel(session: EditorSession, onApplyAll: (() -> Unit)?, onEd
 /** Miniatura de filtro (72×92, radio 10) con aro blanco si está elegida y su nombre debajo. */
 @Composable
 internal fun FilterThumb(label: String, thumb: ImageBitmap?, selected: Boolean, onClick: () -> Unit, placeholder: @Composable () -> Unit = {}) {
+    val roomy = LocalEditorRoomy.current
     Column(
         Modifier
-            .width(96.dp)
+            .width(if (roomy) 116.dp else 96.dp)
             .clip(RoundedCornerShape(12.dp))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
-                .size(width = 72.dp, height = 92.dp)
+                .size(width = if (roomy) 96.dp else 72.dp, height = if (roomy) 124.dp else 92.dp)
                 .border(2.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
                 .padding(3.dp)
                 .clip(RoundedCornerShape(7.dp))

@@ -78,6 +78,9 @@ import com.scannerpromax.ui.theme.ui
  * - Sin [onBack]: el título y las [actions] (p. ej. un [IconCircleButton] •••) comparten fila (Inicio).
  * - Con [onBack]: arriba "‹ [backLabel]" en el acento y las acciones a la derecha; debajo el título (Ajustes).
  *
+ * - Con [compact] (poca altura, p. ej. móvil en horizontal) y [onBack]: una sola fila «‹ [backLabel] · título y
+ *   subtítulo · acciones» de unos 52 dp (antes la cabecera ocupaba casi toda la altura).
+ *
  * No añade el relleno de la barra de estado: ponlo en el contenedor (p. ej. contentPadding de la lista).
  */
 @Composable
@@ -89,9 +92,39 @@ fun LargeTitleHeader(
     subtitle: String? = null,
     titleStyle: TextStyle = MaterialTheme.typography.displaySmall,
     horizontalPadding: Dp = 20.dp,
+    compact: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val ui = MaterialTheme.ui
+    if (compact && onBack != null) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .padding(start = (horizontalPadding - 10.dp).coerceAtLeast(0.dp), end = (horizontalPadding - 4.dp).coerceAtLeast(0.dp), top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BackButton(backLabel, onBack, Modifier.widthIn(max = 160.dp))
+            Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ui.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ui.secondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+        }
+        return
+    }
     Column(modifier.fillMaxWidth()) {
         if (onBack != null) {
             Row(
@@ -156,7 +189,7 @@ fun BackButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     ) {
         Icon(AppIcons.Back, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(2.dp))
-        Text(label, color = color, fontSize = 17.sp, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+        Text(label, color = color, fontSize = 17.sp, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -51,6 +51,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -423,17 +429,11 @@ internal fun PageViewerDialog(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = if (pages.size > 1) ViewerHintAbovePager else 22.dp),
+                        .padding(bottom = if (pages.size > 1 && !com.scannerpromax.ui.components.windowSize().isCompactHeight) ViewerHintAbovePager else 22.dp),
                 )
             }
             if (pages.size > 1) {
-                ViewerPager(
-                    index = index,
-                    total = pages.size,
-                    onPrev = { index-- },
-                    onNext = { index++ },
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp),
-                )
+                ViewerPagerOverlay(index = index, total = pages.size, onPrev = { index-- }, onNext = { index++ })
             }
         }
     }
@@ -458,12 +458,16 @@ internal fun ViewerTopBar(
     onRotate: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
+    // Poca altura (móvil en horizontal): sin degradado, que oscurecía la parte alta de la página; los botones ya
+    // llevan su propio fondo y quedan a los lados de la página.
+    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
     Row(
         modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))
+            .then(if (compact) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))))
             .statusBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 18.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = if (compact) 0.dp else 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconCircleButton(
@@ -505,6 +509,24 @@ internal fun ViewerTopBar(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
+}
+
+/**
+ * Paginador colocado en el visor: abajo en el centro; con poca altura (móvil en horizontal), abajo a la derecha, al
+ * lado de la página en vez de encima.
+ */
+@Composable
+internal fun BoxScope.ViewerPagerOverlay(index: Int, total: Int, onPrev: () -> Unit, onNext: () -> Unit) {
+    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
+    ViewerPager(
+        index = index, total = total, onPrev = onPrev, onNext = onNext,
+        modifier = if (compact) {
+            Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = 12.dp, bottom = 12.dp)
+        } else {
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp)
+        },
+    )
 }
 
 /** Paginador inferior del visor: ‹ "2 / 10" ›. */

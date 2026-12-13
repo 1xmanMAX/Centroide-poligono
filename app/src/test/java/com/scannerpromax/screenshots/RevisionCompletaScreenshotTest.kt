@@ -127,7 +127,7 @@ import com.scannerpromax.ui.geo.OverlayChip
 import com.scannerpromax.ui.geo.RoundIcon
 import com.scannerpromax.ui.home.HomeContent
 import com.scannerpromax.ui.review.ReviewContent
-import com.scannerpromax.ui.review.ViewerPager
+import com.scannerpromax.ui.review.ViewerPagerOverlay
 import com.scannerpromax.ui.review.ViewerTopBar
 import com.scannerpromax.ui.review.reviewSubtitle
 import com.scannerpromax.ui.settings.AboutInfo
@@ -555,7 +555,7 @@ class RevisionCompletaScreenshotTest {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             ViewerTopBar(rebuiltLabel = null, onToggleRebuilt = {}, onClose = {}, onEdit = {}, onRetake = {}, onRotate = {}, onDelete = {})
-            ViewerPager(1, 6, {}, {}, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp))
+            ViewerPagerOverlay(1, 6, {}, {})
         }
     }
 
@@ -877,10 +877,10 @@ class RevisionCompletaScreenshotTest {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RoundIcon("✕", "Cerrar") {}
+                    RoundIcon(AppIcons.Close, "Cerrar") {}
                     Spacer(Modifier.weight(1f))
-                    RoundIcon("☾", "Modo noche") {}
-                    RoundIcon("⚡A", "Flash automático") {}
+                    RoundIcon(AppIcons.Moon, "Modo noche") {}
+                    RoundIcon(com.scannerpromax.ui.camera.flashIcon(FlashSetting.AUTO), "Flash automático") {}
                 }
                 GpsDot(live, true, {})
                 if (state != GeoCamState.ERROR) OverlayChip("Obra: Mejoramiento Av. Los Próceres · cambiar") {}
@@ -898,7 +898,7 @@ class RevisionCompletaScreenshotTest {
                     if (state == GeoCamState.OBRA) Box(Modifier.align(Alignment.CenterStart).size(56.dp).clip(RoundedCornerShape(10.dp))) {
                         Image(remember { Synth.photo(7, 200, 200).asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
-                    Box(Modifier.align(Alignment.Center).offset(x = (-76).dp)) { RoundIcon("📱", "Cámara del teléfono (HDR, noche…)", big = true) {} }
+                    Box(Modifier.align(Alignment.Center).offset(x = (-76).dp)) { RoundIcon(AppIcons.Phone, "Cámara del teléfono (HDR, noche…)", big = true) {} }
                     Box(
                         Modifier.align(Alignment.Center).size(78.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp).clip(CircleShape)
                             .background(if (state == GeoCamState.OBRA) Color.White else Color.White.copy(alpha = 0.5f)),
@@ -970,8 +970,18 @@ class RevisionCompletaScreenshotTest {
         }
         val views = field<android.view.View>("mViews")
         val params = field<android.view.WindowManager.LayoutParams>("mParams")
+        val activity = compose.activity
+        fun android.content.Context.activityOrNull(): android.app.Activity? {
+            var c: android.content.Context? = this
+            while (c is android.content.ContextWrapper) { if (c is android.app.Activity) return c; c = c.baseContext }
+            return null
+        }
         views.forEachIndexed { i, v ->
             if (v === root || v.width == 0 || v.height == 0 || !v.isShown) return@forEachIndexed
+            // Solo las ventanas de ESTA actividad: WindowManagerGlobal es estático y puede conservar ventanas (menús,
+            // hojas) de pruebas anteriores; dibujar una de esas vistas huérfanas lanzaba a veces «performMeasureAndLayout
+            // called during measure layout» (geo_menu_vertical inestable en la serie completa).
+            if (!v.isAttachedToWindow || v.context.activityOrNull() !== activity) return@forEachIndexed
             val lp = params.getOrNull(i)
             if (lp != null && (lp.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) {
                 canvas.drawColor(android.graphics.Color.argb((lp.dimAmount * 255).toInt(), 0, 0, 0))

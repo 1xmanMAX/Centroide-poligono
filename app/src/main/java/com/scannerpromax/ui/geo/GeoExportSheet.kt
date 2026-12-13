@@ -263,6 +263,8 @@ internal fun ExportSheet(
         }
     }
     fun cancelarExportacion() { trabajo?.cancel(); trabajo = null; fase = Fase.OPCIONES; progreso = null }
+    // Móvil en horizontal: hoja más ancha, sin asa grande y con las opciones en dos columnas.
+    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
 
     ModalBottomSheet(
         onDismissRequest = { if (!ocupado) onDismiss() },
@@ -270,11 +272,15 @@ internal fun ExportSheet(
         containerColor = ui.groupedBackground,
         contentColor = ui.label,
         tonalElevation = 0.dp,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = ui.opaqueSeparator) },
+        dragHandle = {
+            if (compact) Box(Modifier.padding(vertical = 8.dp).size(width = 32.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(ui.opaqueSeparator))
+            else BottomSheetDefaults.DragHandle(color = ui.opaqueSeparator)
+        },
+        sheetMaxWidth = if (compact) 900.dp else BottomSheetDefaults.SheetMaxWidth,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !ocupado),
     ) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp).navigationBarsPadding(),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = if (compact) 20.dp else 16.dp).padding(bottom = if (compact) 12.dp else 20.dp).navigationBarsPadding(),
         ) {
             when (fase) {
                 Fase.OPCIONES -> {
@@ -282,38 +288,61 @@ internal fun ExportSheet(
                         Text("Exportar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ui.label, modifier = Modifier.weight(1f))
                         TextButton(onClick = ::cerrar) { Text("Cancelar", color = ui.accent) }
                     }
-                    ExportOpciones(
-                        haySeleccion = seleccion.isNotEmpty(), nSeleccion = seleccion.size,
-                        tipo = tipo, onTipo = { tipo = it },
-                        periodos = p.periodos.map { it.id to it.nombre }, periodo = periodo, usarRango = usarRango,
-                        rangoTxt = rango?.let { (a, b) -> "${a.format(DIA_CORTO)} – ${b.format(DIA_CORTO)}" },
-                        onPeriodo = { periodo = it; usarRango = false }, onRango = { eligiendoRango = true },
-                        etiquetas = etiquetasActivas, etiquetasElegidas = etiquetas,
-                        onEtiqueta = { e -> etiquetas = if (etiquetas.any { Etiquetas.clave(it) == Etiquetas.clave(e) }) etiquetas.filterNot { Etiquetas.clave(it) == Etiquetas.clave(e) }.toSet() else etiquetas + e },
-                        resumen = if (alcance == null) when (tipo) {
-                            TipoAlcance.ETIQUETA -> "Elige al menos una etiqueta"
-                            TipoAlcance.PERIODO -> "Elige un periodo o un rango de fechas"
-                            else -> "Nada que exportar"
-                        } else "${fotosTxt(fotos.size)} · ${incidenciasTxt(incs.size)}",
-                        tamano = when {
-                            alcance == null || fotos.isEmpty() -> null
-                            fuentes == null -> "calculando tamaño…"
-                            else -> EstimacionTamano.texto(EstimacionTamano.total(fuentes!!, sello, calidad, paraIa))
-                        },
-                        sello = sello, onSello = { sello = it },
-                        calidad = calidad, onCalidad = { calidad = it },
-                        masOpciones = masOpciones, onMasOpciones = { masOpciones = !masOpciones },
-                        paraIa = paraIa, onParaIa = { paraIa = it },
-                        nombreZip = nombreZip ?: porDefecto, onNombreZip = { nombreZip = it },
-                    )
-                    Spacer(Modifier.height(20.dp))
-                    Button(
-                        onClick = ::exportar, enabled = alcance != null && fotos.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Icon(AppIcons.Export, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Box(Modifier.width(10.dp))
-                        Text(if (fotos.isEmpty()) "Nada que exportar" else "Exportar ${fotosTxt(fotos.size)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val alcanceUi: @Composable () -> Unit = {
+                        ExportOpcionesAlcance(
+                            haySeleccion = seleccion.isNotEmpty(), nSeleccion = seleccion.size,
+                            tipo = tipo, onTipo = { tipo = it },
+                            periodos = p.periodos.map { it.id to it.nombre }, periodo = periodo, usarRango = usarRango,
+                            rangoTxt = rango?.let { (a, b) -> "${a.format(DIA_CORTO)} – ${b.format(DIA_CORTO)}" },
+                            onPeriodo = { periodo = it; usarRango = false }, onRango = { eligiendoRango = true },
+                            etiquetas = etiquetasActivas, etiquetasElegidas = etiquetas,
+                            onEtiqueta = { e -> etiquetas = if (etiquetas.any { Etiquetas.clave(it) == Etiquetas.clave(e) }) etiquetas.filterNot { Etiquetas.clave(it) == Etiquetas.clave(e) }.toSet() else etiquetas + e },
+                            resumen = if (alcance == null) when (tipo) {
+                                TipoAlcance.ETIQUETA -> "Elige al menos una etiqueta"
+                                TipoAlcance.PERIODO -> "Elige un periodo o un rango de fechas"
+                                else -> "Nada que exportar"
+                            } else "${fotosTxt(fotos.size)} · ${incidenciasTxt(incs.size)}",
+                            tamano = when {
+                                alcance == null || fotos.isEmpty() -> null
+                                fuentes == null -> "calculando tamaño…"
+                                else -> EstimacionTamano.texto(EstimacionTamano.total(fuentes!!, sello, calidad, paraIa))
+                            },
+                        )
+                    }
+                    val formatoUi: @Composable () -> Unit = {
+                        ExportOpcionesFormato(
+                            sello = sello, onSello = { sello = it },
+                            calidad = calidad, onCalidad = { calidad = it },
+                            masOpciones = masOpciones, onMasOpciones = { masOpciones = !masOpciones },
+                            paraIa = paraIa, onParaIa = { paraIa = it },
+                            nombreZip = nombreZip ?: porDefecto, onNombreZip = { nombreZip = it },
+                        )
+                    }
+                    val botonUi: @Composable () -> Unit = {
+                        Button(
+                            onClick = ::exportar, enabled = alcance != null && fotos.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth().height(if (compact) 50.dp else 56.dp), shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Icon(AppIcons.Export, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Box(Modifier.width(10.dp))
+                            Text(if (fotos.isEmpty()) "Nada que exportar" else "Exportar ${fotosTxt(fotos.size)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (compact) {
+                        // Poca altura: dos columnas (qué exportar + botón | sello, calidad y más opciones).
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                alcanceUi()
+                                Spacer(Modifier.height(14.dp))
+                                botonUi()
+                            }
+                            Column(Modifier.weight(1f)) { formatoUi() }
+                        }
+                    } else {
+                        alcanceUi()
+                        formatoUi()
+                        Spacer(Modifier.height(20.dp))
+                        botonUi()
                     }
                 }
                 Fase.EXPORTANDO -> {
@@ -386,7 +415,7 @@ internal fun ExportSheet(
  */
 @Composable
 internal fun ExportOpciones(
-    haySeleccion: Boolean,
+haySeleccion: Boolean,
     nSeleccion: Int,
     tipo: TipoAlcance,
     onTipo: (TipoAlcance) -> Unit,
@@ -411,6 +440,29 @@ internal fun ExportOpciones(
     onParaIa: (Boolean) -> Unit,
     nombreZip: String,
     onNombreZip: (String) -> Unit,
+) {
+    ExportOpcionesAlcance(haySeleccion = haySeleccion, nSeleccion = nSeleccion, tipo = tipo, onTipo = onTipo, periodos = periodos, periodo = periodo, usarRango = usarRango, rangoTxt = rangoTxt, onPeriodo = onPeriodo, onRango = onRango, etiquetas = etiquetas, etiquetasElegidas = etiquetasElegidas, onEtiqueta = onEtiqueta, resumen = resumen, tamano = tamano)
+    ExportOpcionesFormato(sello = sello, onSello = onSello, calidad = calidad, onCalidad = onCalidad, masOpciones = masOpciones, onMasOpciones = onMasOpciones, paraIa = paraIa, onParaIa = onParaIa, nombreZip = nombreZip, onNombreZip = onNombreZip)
+}
+
+/** Primera parte de las opciones: Qué exportar (+ periodos / etiquetas) y el resumen en vivo. */
+@Composable
+internal fun ExportOpcionesAlcance(
+haySeleccion: Boolean,
+    nSeleccion: Int,
+    tipo: TipoAlcance,
+    onTipo: (TipoAlcance) -> Unit,
+    periodos: List<Pair<String, String>>,
+    periodo: String?,
+    usarRango: Boolean,
+    rangoTxt: String?,
+    onPeriodo: (String) -> Unit,
+    onRango: () -> Unit,
+    etiquetas: List<String>,
+    etiquetasElegidas: Set<String>,
+    onEtiqueta: (String) -> Unit,
+    resumen: String,
+    tamano: String?,
 ) {
     val ui = MaterialTheme.ui
     TituloSeccion("Qué exportar")
@@ -459,7 +511,23 @@ internal fun ExportOpciones(
             if (tamano != null) Text(tamano, color = ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
         }
     }
+}
 
+/** Segunda parte: Sello, Calidad y «Más opciones». */
+@Composable
+internal fun ExportOpcionesFormato(
+    sello: ExportVariant,
+    onSello: (ExportVariant) -> Unit,
+    calidad: CompresionExport,
+    onCalidad: (CompresionExport) -> Unit,
+    masOpciones: Boolean,
+    onMasOpciones: () -> Unit,
+    paraIa: Boolean,
+    onParaIa: (Boolean) -> Unit,
+    nombreZip: String,
+    onNombreZip: (String) -> Unit,
+) {
+    val ui = MaterialTheme.ui
     TituloSeccion("Sello")
     SegmentosExport(ExportVariant.entries, sello, { it.label }, onSello)
     Ayuda(sello.ayuda)

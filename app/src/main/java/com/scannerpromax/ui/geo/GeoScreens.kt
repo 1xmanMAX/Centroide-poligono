@@ -46,6 +46,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -328,6 +329,7 @@ internal fun GeoProjectScreen(
         }
     }
 
+    val pocaAltura = com.scannerpromax.ui.components.windowSize().isCompactHeight
     GeoListScreen(
         title = p.nombre,
         subtitle = listOfNotNull(p.entidad.takeIf { it.isNotBlank() }, p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" }).joinToString(" · ").ifBlank { null },
@@ -431,7 +433,27 @@ internal fun GeoProjectScreen(
             Card { Text("Proyecto archivado: no sale al elegir proyecto para tomar fotos. Recupéralo en «Configurar».", color = ui.secondaryLabel) }
         }
         val pendientes = db.lotesSinDatos()
-        if (pendientes.isNotEmpty()) item(key = "pendientes") {
+        if (pendientes.isNotEmpty() && pocaAltura) item(key = "pendientes") {
+            // Móvil en horizontal: una sola línea «N fotos sin descripción · Completar» (la tarjeta completa llenaba
+            // la pantalla y no dejaba ver la galería). «Completar» abre el primer lote.
+            val n = pendientes.sumOf { it.second.size }
+            Row(
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp)).background(ui.card)
+                    .clickable(onClickLabel = "Completar los datos") { onCompleteBatch(pendientes.first().first.ifEmpty { "-" }) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(ProblemOrange))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "${fotosTxt(n)} sin descripción" + if (pendientes.size > 1) " en ${pendientes.size} lotes" else "",
+                    color = ui.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                SinDatosBadge("Completar")
+            }
+        }
+        if (pendientes.isNotEmpty() && !pocaAltura) item(key = "pendientes") {
             SectionLabel("Fotos sin datos")
             Card {
                 Text(

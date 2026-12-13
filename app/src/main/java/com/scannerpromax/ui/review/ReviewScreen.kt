@@ -884,6 +884,8 @@ internal fun ReviewContent(
     var addMenu by remember { mutableStateOf(false) }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    // Móvil en horizontal: cabecera de una fila y sin la línea de ayuda (antes ocupaba casi toda la altura).
+    val compactHeight = com.scannerpromax.ui.components.windowSize().isCompactHeight
     val selectedCount = pages.count { it.id in selectedIds }
     val allSelected = pages.isNotEmpty() && selectedCount == pages.size
     val header: @Composable (Dp) -> Unit = { pad ->
@@ -896,6 +898,7 @@ internal fun ReviewContent(
                 onCancel = onCancelSelection,
                 horizontalPadding = pad,
                 menuGroups = selectionMenuGroups,
+                compact = compactHeight,
             )
         } else LargeTitleHeader(
             title = title ?: "Cargando…",
@@ -904,6 +907,7 @@ internal fun ReviewContent(
             subtitle = subtitle,
             titleStyle = MaterialTheme.typography.headlineLarge,
             horizontalPadding = pad,
+            compact = compactHeight,
         ) {
             Box {
                 IconCircleButton(AppIcons.More, "Más opciones del documento", { docMenu = true }, Modifier.minimumInteractiveComponentSize(), size = 36.dp, iconSize = 18.dp, enabled = title != null)
@@ -953,7 +957,7 @@ internal fun ReviewContent(
                     Column(Modifier.padding(bottom = 2.dp)) {
                         // La rejilla ya tiene el margen de 20 dp.
                         header(0.dp)
-                        Text(
+                        if (!compactHeight || selectionMode) Text(
                             when {
                                 selectionMode && pages.size > 1 -> "Toca para marcar · mantén y arrastra para reordenar"
                                 selectionMode -> "Toca para marcar o desmarcar"
@@ -1117,6 +1121,7 @@ internal fun SelectionHeader(
     onCancel: () -> Unit,
     horizontalPadding: Dp,
     menuGroups: List<List<MoreMenuItem>> = emptyList(),
+    compact: Boolean = false,
 ) {
     val ui = MaterialTheme.ui
     var menu by remember { mutableStateOf(false) }
@@ -1141,9 +1146,9 @@ internal fun SelectionHeader(
         }
         Text(
             title,
-            style = MaterialTheme.typography.headlineLarge,
+            style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
             color = ui.label,
-            maxLines = 2,
+            maxLines = if (compact) 1 else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = horizontalPadding, end = horizontalPadding, top = 4.dp),
         )

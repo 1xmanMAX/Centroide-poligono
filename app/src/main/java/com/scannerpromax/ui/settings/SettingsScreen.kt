@@ -211,11 +211,12 @@ internal fun SettingsContent(
                 }
                 item {
                     NavigationRow(
-                        "Tamaño del DNI en la hoja",
+                        // Título corto y subtítulo de una línea (antes ocupaba 4 líneas junto al valor).
+                        "Tamaño del DNI",
                         icon = AppIcons.Page,
                         iconTint = SystemBlue,
                         value = settings.idCardSize.label,
-                        subtitle = "Las dos caras en la hoja A4",
+                        subtitle = "Ambas caras en A4",
                         onClick = { picker = Picker.ID_CARD_SIZE },
                     )
                 }
@@ -604,11 +605,17 @@ private fun SettingsPageScaffold(
     scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
+    val win = com.scannerpromax.ui.components.windowSize()
+    val compact = win.isCompactHeight
+    // Panel de detalle de la tablet (sin «‹ Ajustes»): más ancho, con márgenes laterales, y el título a la misma altura
+    // que «Ajustes» en la lista (antes quedaba más arriba, estrecho y con mucho hueco a los lados).
+    val detail = onBack == null && win.isExpandedWidth
     com.scannerpromax.ui.components.CenteredScrollPage(
-        modifier = Modifier.background(MaterialTheme.ui.groupedBackground),
+        modifier = Modifier.background(MaterialTheme.ui.groupedBackground).then(if (detail) Modifier.padding(horizontal = 32.dp) else Modifier),
         scrollState = scroll,
+        maxWidth = if (detail) 760.dp else com.scannerpromax.ui.components.ContentMaxWidth,
     ) {
+        if (detail) androidx.compose.foundation.layout.Spacer(Modifier.height(26.dp))
         LargeTitleHeader(
             title = title,
             backLabel = backLabel,
