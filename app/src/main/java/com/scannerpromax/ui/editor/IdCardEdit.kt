@@ -119,7 +119,7 @@ import java.io.File
 internal val CardFilters: List<FilterType> = listOf(FilterType.VIVID, FilterType.ORIGINAL, FilterType.NATURAL, FilterType.BLACK_WHITE)
 
 internal fun cardFilterLabel(f: FilterType): String = when (f) {
-    FilterType.VIVID -> "Color mejorado"
+    FilterType.VIVID -> "Mejorado"
     FilterType.ORIGINAL -> "Original"
     FilterType.NATURAL -> "Documento"
     FilterType.BLACK_WHITE -> "B/N"

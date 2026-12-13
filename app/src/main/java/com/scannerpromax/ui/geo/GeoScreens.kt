@@ -367,13 +367,14 @@ internal fun GeoProjectScreen(
                 todo = selected.size >= fotos.size && fotos.isNotEmpty(),
             ) else
             // botón GRANDE: abre la cámara de ESTE proyecto al instante (sin preguntar nada)
-            Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
+            Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(if (com.scannerpromax.ui.components.windowSize().isCompactHeight) 50.dp else 64.dp), shape = RoundedCornerShape(16.dp)) {
                 Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(26.dp))
                 Box(Modifier.width(10.dp))
                 Text("Tomar foto", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
         },
         listState = listState,
+        maxWidth = com.scannerpromax.ui.components.GridMaxWidth,
         listModifier = Modifier.onSizeChanged { anchoLista = it.width.coerceAtLeast(1) }.pellizcoColumnas(
             onPinch = { z, c ->
                 pivotX = (c.x / anchoLista).coerceIn(0f, 1f)
@@ -444,7 +445,9 @@ internal fun GeoProjectScreen(
                     ) {
                         fs.take(4).forEach { f -> GeoThumbImage(store, f, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)), version = f.id in processing) }
                         Column(Modifier.weight(1f)) {
-                            Text("${fotosTxt(fs.size)} · ${fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId)}", color = ui.label, maxLines = 1)
+                            // Fecha en su propia línea: en una sola, «3 fotos · 13/12/2026 03:08» se cortaba en «3 fotos ·».
+                            Text(fotosTxt(fs.size), color = ui.label, maxLines = 1)
+                            Text(fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId), color = ui.secondaryLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             if (db.lotes.firstOrNull { it.id == lote }?.problema == true) Text("Marcado: hay un problema", color = ui.secondaryLabel, style = MaterialTheme.typography.labelSmall)
                         }
                         SinDatosBadge("Completar")
@@ -585,13 +588,27 @@ internal fun SeleccionBar(
     todo: Boolean = false,
 ) {
     val ui = MaterialTheme.ui
+    val texto = compartiendo?.let { "Preparando ${it.first + 1} de ${it.second}…" } ?: if (n == 1) "1 seleccionada" else "$n seleccionadas"
+    if (com.scannerpromax.ui.components.windowSize().isCompactHeight) {
+        // Móvil en horizontal: una sola fila (dos filas dejaban sitio para una sola fila de fotos).
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(onClick = onCancelar) { Icon(AppIcons.Close, contentDescription = "Cancelar selección", tint = ui.secondaryLabel) }
+            Text(texto, color = ui.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            AccionSeleccion("Compartir", Icons.Outlined.Share, enabled = n > 0 && compartiendo == null, onClick = onCompartir, modifier = Modifier.width(76.dp))
+            AccionSeleccion("Exportar", AppIcons.Export, enabled = n > 0, onClick = onExportar, modifier = Modifier.width(76.dp))
+            AccionSeleccion("Etiquetar", Icons.AutoMirrored.Outlined.Label, enabled = n > 0, onClick = onEtiquetar, modifier = Modifier.width(76.dp))
+            AccionSeleccion("Fecha y hora", AppIcons.Rename, enabled = n > 0, onClick = onFecha, modifier = Modifier.width(84.dp))
+            if (onTodo != null) TextButton(onClick = onTodo) { Text(if (todo) "Ninguna" else "Todas", color = ui.accent) }
+            if (onEliminar != null) IconButton(onClick = onEliminar, enabled = n > 0 && compartiendo == null) {
+                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar ($n)", tint = if (n > 0) ui.red else ui.tertiaryLabel)
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onCancelar) { Icon(AppIcons.Close, contentDescription = "Cancelar selección", tint = ui.secondaryLabel) }
-            Text(
-                compartiendo?.let { "Preparando ${it.first + 1} de ${it.second}…" } ?: if (n == 1) "1 seleccionada" else "$n seleccionadas",
-                color = ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-            )
+            Text(texto, color = ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             if (onTodo != null) TextButton(onClick = onTodo) { Text(if (todo) "Ninguna" else "Todas", color = ui.accent) }
             if (onEliminar != null) IconButton(onClick = onEliminar, enabled = n > 0 && compartiendo == null) {
                 Icon(Icons.Outlined.Delete, contentDescription = "Eliminar ($n)", tint = if (n > 0) ui.red else ui.tertiaryLabel)

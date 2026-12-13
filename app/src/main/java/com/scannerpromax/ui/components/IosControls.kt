@@ -217,8 +217,9 @@ fun PrimaryCapsuleButton(
     val pressed by interaction.collectIsPressedAsState()
     val perf = LocalPerf.current
     val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(perf.duration(120)), label = "capsuleScale")
-    val bg = if (tonal) ui.fill else ui.accent
-    val fg = if (tonal) ui.label else ui.onAccent
+    // Desactivado: relleno gris y texto secundario (antes alpha DESPUÉS del fondo: la cápsula seguía azul y parecía activa).
+    val bg = if (!enabled || tonal) ui.fill else ui.accent
+    val fg = if (!enabled) ui.secondaryLabel else if (tonal) ui.label else ui.onAccent
     val active = enabled && !loading
     Row(
         modifier
@@ -227,7 +228,6 @@ fun PrimaryCapsuleButton(
             .clip(shape)
             .background(bg)
             .clickable(enabled = active, role = Role.Button, interactionSource = interaction, indication = ripple(), onClick = onClick)
-            .alpha(if (enabled) 1f else 0.45f)
             .padding(
                 start = if (compact) 12.dp else if (icon != null || loading) 20.dp else 24.dp,
                 end = if (compact) 14.dp else if (icon != null || loading) 26.dp else 24.dp,
@@ -245,6 +245,9 @@ fun PrimaryCapsuleButton(
         Text(text, color = fg, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** Ancho máximo de una [FloatingBar] de ancho completo (en tablets no se estira de lado a lado). */
+val FloatingBarMaxWidth: Dp = 680.dp
 
 /** Relleno inferior que necesita una lista para que su último elemento no quede bajo la [FloatingBar]. */
 val FloatingBarContentPadding: Dp = 132.dp
@@ -284,7 +287,7 @@ fun FloatingBar(
             Modifier
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp)
-                .then(if (fillWidth) Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(64.dp) else Modifier)
+                .then(if (fillWidth) Modifier.padding(horizontal = 16.dp).widthIn(max = FloatingBarMaxWidth).fillMaxWidth().height(64.dp) else Modifier)
                 .shadow(16.dp, PillShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
                 .clip(PillShape)
                 .background(ui.bar)

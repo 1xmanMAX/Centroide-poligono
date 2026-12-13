@@ -107,3 +107,34 @@ P2
 - [x] C34 ZIP con JPEG sin recomprimir (STORED); C36 precarga de teselas de la obra. (hecho C34; C36 NO: precargar teselas gasta datos sin pedirlo)
 - [x] C39 Portada de la carpeta con la miniatura cacheada.
 - [x] C40 Código muerto y textos: «Obra» en vez de «Proyecto», «Exportar…», plurales reales, KDoc desactualizado. (hecho: plurales reales, KDoc; se mantiene «proyecto» en textos: es el término mayoritario y renombrar rompe tests/capturas)
+
+## D. Revisión visual (capturas)
+
+Revisión con capturas Robolectric (`RevisionCompletaScreenshotTest`, 75 pantallas: móvil vertical y horizontal,
+tablet, claro/oscuro, paleta Azul y otras). Imágenes sintéticas solamente.
+
+- [x] Foto GPS · galería en horizontal: el título grande y el botón de 64 dp no dejaban ver ninguna foto
+      (título compacto y botón de 50 dp con altura compacta).
+- [x] Foto GPS · fila del lote cortada («3 fotos ·»): número de fotos y fecha en dos líneas.
+- [x] `GeoListScreen`: `fillMaxSize().widthIn(max)` no limitaba el ancho (formularios a todo el ancho en tablet);
+      orden corregido y la galería usa `GridMaxWidth`.
+- [x] Foto GPS · barra de selección en dos filas en horizontal: una sola fila con altura compacta.
+- [x] `PrimaryCapsuleButton` desactivado parecía activo («Crear Bóveda»): ahora usa fondo `fill` y texto secundario.
+- [x] Bóveda · «La he guardado en un lugar seguro» no parecía pulsable: ahora es un interruptor (`ToggleRow`).
+- [x] `FloatingBar` ocupaba todo el ancho de la tablet: máximo 680 dp.
+- [x] Tablet · títulos de documentos y de la Bóveda muy cortados (7 columnas estrechas): celda mínima de 164 dp
+      en ancho expandido y títulos de la cuadrícula en 2 líneas.
+- [x] Cámara · el panel lateral de la tablet mostraba «List» en vez de «Listo»: panel de 360 dp.
+- [x] Editar DNI · el control segmentado mostraba «Color mej…»: ahora «Mejorado».
+- [ ] Inicio y Revisión en horizontal: la cabecera ocupa casi toda la altura (se puede desplazar).
+- [ ] Visor de página en horizontal: el degradado superior y la píldora del paginador tapan la página.
+- [ ] Hoja Exportar en horizontal: se ve muy poco antes de los botones (se puede desplazar).
+- [ ] Editor de álbum en horizontal: la barra de acciones derecha se corta; título cortado en vertical.
+- [ ] Cámara de Foto GPS: usa emojis (✕ ☾ ⚡A 📱) en vez de los iconos vectoriales `AppIcons`.
+- [ ] Ajustes en tablet: el panel de detalle queda descentrado y con mucho espacio vacío.
+- [ ] Ajustes: «Tamaño del DNI en la hoja» ocupa 4 líneas.
+- [ ] Foto GPS · Exportar: la estimación «~4,0 MB → ~4,8 MB» confunde (el tamaño sube).
+- [ ] Editar DNI: la fila de herramientas se corta («18…»), solo se ve todo desplazando.
+- [ ] Editor en tablet: el panel lateral está casi vacío.
+- [ ] Foto GPS · galería en horizontal: aun compacta, la tarjeta «Fotos sin datos» llena la pantalla; se podría
+      plegar en altura compacta.

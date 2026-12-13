@@ -128,7 +128,7 @@ private val Glass = Color.White.copy(alpha = 0.14f)
 private val CameraTopBarHeight = 60.dp
 private val CameraControlsHeight = 206.dp
 /** Ancho del rail de controles en tablets apaisadas. */
-private val CameraRailMinWidth = 320.dp
+private val CameraRailMinWidth = 360.dp
 
 /** Orden de los modos en el selector de texto (y al deslizar sobre la vista previa). */
 internal val CameraModeOrder = listOf(

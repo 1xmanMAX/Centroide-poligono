@@ -576,7 +576,7 @@ internal fun HomeContent(
         val side = centeredSidePadding(maxWidth - safeL - safeR, GridMaxWidth, 20.dp)
         val inner = (maxWidth - safeL - safeR - side * 2).coerceAtLeast(1.dp)
         val gap = 14.dp
-        val columns = if (gridMode) adaptiveColumns(inner, DocumentCellMin, gap) else adaptiveColumns(inner, DocumentRowMin, gap)
+        val columns = if (gridMode) adaptiveColumns(inner, if (win.isExpandedWidth) com.scannerpromax.ui.components.DocumentCellMinExpanded else DocumentCellMin, gap) else adaptiveColumns(inner, DocumentRowMin, gap)
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),

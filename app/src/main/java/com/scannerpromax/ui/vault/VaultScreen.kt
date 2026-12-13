@@ -92,7 +92,6 @@ import com.scannerpromax.di.AppContainer
 import com.scannerpromax.domain.ScanMode
 import com.scannerpromax.ui.components.AlertAction
 import com.scannerpromax.ui.components.AppIcons
-import com.scannerpromax.ui.components.CheckRow
 import com.scannerpromax.ui.components.ConfirmDialog
 import com.scannerpromax.ui.components.FloatingBar
 import com.scannerpromax.ui.components.FloatingBarContentPadding
@@ -449,7 +448,8 @@ internal fun VaultSetupPage(onBack: () -> Unit, onCreate: (allowPin: Boolean, re
                     TextLinkButton("Copiar", icon = AppIcons.Copy, onClick = { copySensitive(context, code) })
                 }
             }
-            item { CheckRow(title = "La he guardado en un lugar seguro", selected = saved, onClick = { saved = !saved }) }
+            // Interruptor (no CheckRow): sin marcar, la fila no parecía tocable y «Crear Bóveda» seguía bloqueado sin explicación.
+            item { ToggleRow("La he guardado en un lugar seguro", checked = saved, onCheckedChange = { saved = it }) }
         }
         Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PrimaryCapsuleButton(
@@ -592,7 +592,7 @@ internal fun VaultListPage(
         // Cuadrícula adaptativa centrada (2 columnas en móvil, más en horizontal / tablet) con márgenes seguros.
         val side = centeredSidePadding(maxWidth - safeL - safeR, GridMaxWidth, 20.dp)
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(DocumentCellMin - 8.dp),
+            columns = GridCells.Adaptive(if (win.isExpandedWidth) com.scannerpromax.ui.components.DocumentCellMinExpanded else DocumentCellMin - 8.dp),
             contentPadding = PaddingValues(
                 start = side + safeL,
                 end = side + safeR,

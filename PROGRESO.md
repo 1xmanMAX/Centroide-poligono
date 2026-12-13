@@ -741,3 +741,9 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - Verificado: testDebugUnitTest assembleDebug → 922 tests (887 + 35), 11 omitidos, 0 fallos. Sin cambios en el manifiesto, gradle.properties, versionCode ni app/build.gradle.kts. Sin probar en un móvil real.
 
 - 2026-12-13: las 3 áreas de mejora (A inicio, B escáner, C Foto GPS) integradas en libre (13fc470). Suite: 975 tests, 11 omitidos, 0 fallos; APK debug OK. Pendiente: firmar 1.16.0 (versionCode 18) cuando el usuario reenvíe libre-keystore.jks + keystore-libre.properties. Entorno: Robolectric necesita el mirror en ~/.gradle/init.d (tasks.withType(Test) systemProperty); pdfsqueeze necesita cargo-ndk + rustup targets android.
+
+### Revisión visual con capturas (rama libre-capturas, 2026-12-13)
+- Nuevo `screenshots/RevisionCompletaScreenshotTest.kt`: 75 pantallas (Inicio, Ajustes, Apariencia, Bóveda, Revisión, visor, Editor, Editar DNI, Álbum, Exportar, Comprimir PDF, cámara, Foto GPS completo y estados de su cámara) en móvil vertical y horizontal y en tablet, claro y oscuro, varias paletas. Solo imágenes sintéticas. `EditorFrame` se extrajo de EditorScreen para poder capturarlo sin OpenCV.
+- 10 arreglos visuales pequeños (docs/TODO_MEJORAS.md §D, [x]); los problemas que quedan van como [ ] en §D.
+- Capturas fuera del repo: /tmp/claude-0/-home-user/fd1fa83a-ce0b-5e57-90bd-06b9887dce8c/scratchpad/capturas (hojas hoja_*.png, pares antes_despues/).
+- Verificado: testDebugUnitTest assembleDebug → 975 tests, 11 omitidos, 0 fallos; APK debug OK. Sin cambios en gradle.properties ni versionCode. Pendiente: fusionar en libre.

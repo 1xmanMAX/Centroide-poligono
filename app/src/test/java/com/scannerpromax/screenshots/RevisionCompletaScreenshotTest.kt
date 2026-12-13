@@ -249,8 +249,8 @@ class RevisionCompletaScreenshotTest {
     @Test fun boveda_crear_vertical_oscuro() = shot("24_boveda_crear_clave_vertical_oscuro", true, scroll = 900) { VaultSetupPage(onBack = {}, onCreate = { _, _ -> }) }
 
     // ===================================================================================== Documento (Revisión) y visor
-    @Test fun documento_procesando_vertical_claro() = shot("30_documento_procesando_vertical_claro", false) { Review(pending = 2) }
-    @Test fun documento_procesando_vertical_oscuro() = shot("30_documento_procesando_vertical_oscuro", true) { Review(pending = 2) }
+    @Test fun documento_procesando_vertical_claro() = shot("30_documento_procesando_vertical_claro", false) { Review(pending = 2, pages = reviewPages.take(3)) }
+    @Test fun documento_procesando_vertical_oscuro() = shot("30_documento_procesando_vertical_oscuro", true) { Review(pending = 2, pages = reviewPages.take(3)) }
 
     @Config(qualifiers = LAND)
     @Test fun documento_horizontal_claro() = shot("31_documento_horizontal_claro", false) { Review(pending = 1) }
@@ -338,13 +338,18 @@ class RevisionCompletaScreenshotTest {
         tiles[3].performClick()
     }) { c, pid -> GeoProject(c, pid) }
 
-    @Test fun geo_visor_vertical() = geoShot("55_fotogps_visor_panel_inferior_vertical", true, statusColor = Color.Black) { c, pid -> GeoVisor(c, pid) }
+    @Test fun geo_visor_vertical() = geoShot("55_fotogps_visor_vertical", true, statusColor = Color.Black) { c, pid -> GeoVisor(c, pid) }
+
+    @Test fun geo_visor_panel_vertical() = geoShot("55_fotogps_visor_panel_inferior_vertical", false, statusColor = Color.Black, act = abrirDetalles) { c, pid -> GeoVisor(c, pid) }
 
     @Config(qualifiers = LAND)
-    @Test fun geo_visor_horizontal() = geoShot("56_fotogps_visor_panel_lateral_horizontal", true, statusColor = Color.Black) { c, pid -> GeoVisor(c, pid) }
+    @Test fun geo_visor_sin_panel_horizontal() = geoShot("56_fotogps_visor_horizontal", true, statusColor = Color.Black) { c, pid -> GeoVisor(c, pid) }
+
+    @Config(qualifiers = LAND)
+    @Test fun geo_visor_horizontal() = geoShot("56_fotogps_visor_panel_lateral_horizontal", true, statusColor = Color.Black, act = abrirDetalles) { c, pid -> GeoVisor(c, pid) }
 
     @Config(qualifiers = TABLET)
-    @Test fun geo_visor_tablet() = geoShot("57_fotogps_visor_panel_lateral_tablet", false, statusColor = Color.Black) { c, pid -> GeoVisor(c, pid) }
+    @Test fun geo_visor_tablet() = geoShot("57_fotogps_visor_panel_lateral_tablet", false, statusColor = Color.Black, act = abrirDetalles) { c, pid -> GeoVisor(c, pid) }
 
     @Test fun geo_lote_vertical() = geoShot("58_fotogps_lote_vertical_claro", false) { c, pid -> GeoBatch(c, pid) }
 
@@ -451,7 +456,7 @@ class RevisionCompletaScreenshotTest {
             obras = obraCards,
             onOpenObra = if (obras) ({ _: String -> }) else null,
             onVault = {},
-            scanLabel = "Escanear documento",
+            scanLabel = "Escanear DNI",
             onSort = {},
             selection = selection,
             onStartSelection = {},
@@ -490,8 +495,8 @@ class RevisionCompletaScreenshotTest {
         vaultItems.forEach { it ->
             it.pages.forEachIndexed { i, p ->
                 val bytes = jpegBytes(Synth.document(kinds.getValue(it.id), i + it.id.hashCode(), 900, 1200))
-                imgs.load(it.id, p.thumb!!, VAULT_THUMB_PX) { bytes }
-                imgs.load(it.id, p.image, VAULT_PAGE_PX) { bytes }
+                imgs.load(it.id, p.thumb!!, VAULT_THUMB_PX) { bytes.copyOf() }
+                imgs.load(it.id, p.image, VAULT_PAGE_PX) { bytes.copyOf() }
             }
         }
     }
@@ -522,11 +527,11 @@ class RevisionCompletaScreenshotTest {
     }
 
     @Composable
-    private fun Review(pending: Int) {
+    private fun Review(pending: Int, pages: List<Page> = reviewPages) {
         ReviewContent(
             title = "Contrato de alquiler — Av. Arequipa",
-            subtitle = reviewSubtitle(reviewPages, ScanMode.DOCUMENT),
-            pages = reviewPages,
+            subtitle = reviewSubtitle(pages, ScanMode.DOCUMENT),
+            pages = pages,
             loading = false,
             showEmpty = false,
             gridState = rememberLazyGridState(),
@@ -776,6 +781,8 @@ class RevisionCompletaScreenshotTest {
     /** Miniaturas de la galería: pulsación larga y sin texto (las pestañas también tienen pulsación larga). */
     private val fotoTile = SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and
         SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.Text)
+
+    private val abrirDetalles: () -> Unit = { compose.onAllNodesWithText("Detalles", substring = true)[0].performClick() }
 
     private var geoPid = ""
     private var geoFoto = ""

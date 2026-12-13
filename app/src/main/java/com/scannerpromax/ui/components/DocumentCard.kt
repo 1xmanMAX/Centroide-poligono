@@ -149,7 +149,8 @@ fun DocumentCard(
         }
         Row(Modifier.padding(start = 2.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clearAndSetSemantics { }) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = ui.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Dos líneas: con el ••• al lado, en una sola se cortaba casi todo («Contrato d…»).
+                Text(title, style = MaterialTheme.typography.titleSmall, color = ui.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
                 Text(relativeTime(updatedAt, now), style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel, maxLines = 1)
             }

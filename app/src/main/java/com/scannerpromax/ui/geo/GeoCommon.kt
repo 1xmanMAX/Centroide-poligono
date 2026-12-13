@@ -67,23 +67,32 @@ internal fun GeoListScreen(
     listModifier: Modifier = Modifier,
     /** Encima de la lista (p. ej. botón de desplazamiento rápido). */
     overlay: @Composable BoxScope.() -> Unit = {},
+    /** Ancho máximo del contenido (la galería usa más: es una cuadrícula de fotos). */
+    maxWidth: androidx.compose.ui.unit.Dp = ANCHO_MAX_CONTENIDO,
     content: LazyListScope.() -> Unit,
 ) {
     val ui = MaterialTheme.ui
+    // Móvil en horizontal: título de una línea y más pequeño (antes la cabecera grande y el botón inferior dejaban la
+    // lista sin sitio: en la galería de la obra no se veía ninguna foto).
+    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
     // imePadding: con edge-to-edge el teclado no redimensiona la ventana; sin esto taparía campos y botones.
     // Contenido con ancho máximo (tabletas / horizontal: no se estira de lado a lado).
     Column(Modifier.fillMaxSize().background(ui.groupedBackground).statusBarsPadding().imePadding()) {
-        LargeTitleHeader(title = title, onBack = onBack, subtitle = subtitle, actions = actions)
+        LargeTitleHeader(
+            title = title, onBack = onBack, subtitle = subtitle, actions = actions,
+            titleStyle = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
+        )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                Modifier.fillMaxSize().widthIn(max = ANCHO_MAX_CONTENIDO).then(listModifier), state = listState ?: rememberLazyListState(),
+                // widthIn ANTES de fillMaxSize: al revés, el ancho máximo no se aplicaba (formularios de lado a lado en tablet).
+                Modifier.widthIn(max = maxWidth).fillMaxSize().then(listModifier), state = listState ?: rememberLazyListState(),
                 contentPadding = PaddingValues(bottom = 24.dp), content = content,
             )
             overlay()
         }
         if (bottom != null) Column(
             Modifier.fillMaxWidth().background(ui.groupedBackground).navigationBarsPadding()
-                .wrapContentWidth().widthIn(max = ANCHO_MAX_CONTENIDO).padding(horizontal = 16.dp, vertical = 10.dp),
+                .wrapContentWidth().widthIn(max = ANCHO_MAX_CONTENIDO).padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = bottom,
         )
