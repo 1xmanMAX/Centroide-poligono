@@ -1,5 +1,13 @@
 package com.scannerpromax.ui.components
 
+import androidx.compose.ui.semantics.heading
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -100,19 +108,25 @@ fun IosAlert(
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val ui = MaterialTheme.ui
+    // Doble toque rápido: dos pulsaciones en el mismo frame ejecutaban la acción dos veces antes de cerrarse.
+    var fired by remember { mutableStateOf(false) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside, usePlatformDefaultWidth = false),
     ) {
         Column(
             Modifier
-                .padding(horizontal = 36.dp)
+                .padding(horizontal = 36.dp, vertical = 20.dp)
                 .widthIn(min = 270.dp, max = 340.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (ui.isDark) Color(0xFF2C2C2E) else Color(0xFFF7F7F9)),
         ) {
+            // Título, mensaje y contenido DESPLAZABLES; los botones quedan siempre a la vista (horizontal, letra
+            // grande, teclado abierto).
             Column(
                 Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
                     .fillMaxWidth()
                     .padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -121,7 +135,13 @@ fun IosAlert(
                     Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(28.dp))
                     Spacer(Modifier.height(10.dp))
                 }
-                Text(title, style = MaterialTheme.typography.titleMedium, color = ui.label, textAlign = TextAlign.Center)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ui.label,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
                 if (message != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(message, style = MaterialTheme.typography.bodySmall, color = ui.label, textAlign = TextAlign.Center)
@@ -133,16 +153,23 @@ fun IosAlert(
             }
             val sep = ui.opaqueSeparator.copy(alpha = if (ui.isDark) 0.7f else 0.6f)
             HorizontalDivider(thickness = 0.5.dp, color = sep)
+            val click: (AlertAction) -> Unit = { action ->
+                if (!(fired && action.dismisses)) {
+                    if (action.dismisses) fired = true
+                    action.onClick()
+                    if (action.dismisses) onDismiss()
+                }
+            }
             if (actions.size == 2) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    AlertButton(actions[0], onDismiss, Modifier.weight(1f))
+                    AlertButton(actions[0], { click(actions[0]) }, Modifier.weight(1f))
                     Box(Modifier.width(0.5.dp).fillMaxHeight().background(sep))
-                    AlertButton(actions[1], onDismiss, Modifier.weight(1f))
+                    AlertButton(actions[1], { click(actions[1]) }, Modifier.weight(1f))
                 }
             } else {
                 actions.forEachIndexed { i, a ->
                     if (i > 0) HorizontalDivider(thickness = 0.5.dp, color = sep)
-                    AlertButton(a, onDismiss, Modifier.fillMaxWidth())
+                    AlertButton(a, { click(a) }, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -150,15 +177,12 @@ fun IosAlert(
 }
 
 @Composable
-private fun AlertButton(action: AlertAction, onDismiss: () -> Unit, modifier: Modifier) {
+private fun AlertButton(action: AlertAction, onClick: () -> Unit, modifier: Modifier) {
     val ui = MaterialTheme.ui
     Box(
         modifier
-            .heightIn(min = 46.dp)
-            .clickable(enabled = action.enabled, role = Role.Button) {
-                action.onClick()
-                if (action.dismisses) onDismiss()
-            }
+            .heightIn(min = 48.dp)
+            .clickable(enabled = action.enabled, role = Role.Button, onClick = onClick)
             .alpha(if (action.enabled) 1f else 0.4f)
             .padding(horizontal = 8.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
@@ -272,7 +296,8 @@ fun RenameDialog(
     }
     val focus = remember { FocusRequester() }
     val valid = value.text.isNotBlank()
-    val submit = { if (valid) { onConfirm(value.text.trim()); onDismiss() } }
+    var submitted by remember { mutableStateOf(false) }
+    val submit = { if (valid && !submitted) { submitted = true; onConfirm(value.text.trim()); onDismiss() } }
     IosAlert(
         title = title,
         onDismiss = onDismiss,
@@ -309,6 +334,9 @@ fun ProgressHud(
     onCancel: (() -> Unit)? = null,
 ) {
     val perf = LocalPerf.current
+    // Atrás con la capa visible: cancela si se puede; si no, se ignora (antes navegaba por debajo o salía de la app y
+    // cortaba la tarea a medias).
+    BackHandler(enabled = visible) { onCancel?.invoke() }
     AnimatedVisibility(visible = visible, enter = fadeIn(tween(perf.duration(160))), exit = fadeOut(tween(perf.duration(140))), modifier = modifier) {
         Box(
             Modifier
@@ -362,9 +390,10 @@ fun ProgressHudCard(message: String, progress: Float? = null, onCancel: (() -> U
                 fontSize = 17.sp,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClick = onCancel)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             )
         }
     }

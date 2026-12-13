@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -147,6 +148,7 @@ fun BackButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     Row(
         modifier
             .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClickLabel = "Volver a $label", onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -338,10 +340,11 @@ fun SearchField(
         decorationBox = { inner ->
             Row(
                 Modifier
-                    .height(40.dp)
+                    // mínimo, no fijo: con letra grande el campo crece en vez de cortar el texto
+                    .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(ui.fill)
-                    .padding(start = 12.dp, end = 6.dp),
+                    .padding(start = 12.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(AppIcons.Search, contentDescription = null, tint = ui.secondaryLabel, modifier = Modifier.size(18.dp))
@@ -355,7 +358,7 @@ fun SearchField(
                 if (query.isNotEmpty()) {
                     Box(
                         Modifier
-                            .size(32.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button, onClickLabel = "Borrar búsqueda") { onQueryChange(""); focus.clearFocus() }
                             .semantics { contentDescription = "Borrar búsqueda" },

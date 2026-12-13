@@ -158,10 +158,63 @@ class VaultStore(
     /** Bloquea: borra la DEK de memoria, los temporales descifrados y la lista. */
     fun lock() = lock(wipeTemp = true)
 
+    // ------------------------------------------------------------------ operaciones en curso
+
+    private val busyCount = java.util.concurrent.atomic.AtomicInteger(0)
+    /** Bloqueo pedido (segundo plano, inactividad, salir) durante una operación: se aplica al terminarla. */
+    @Volatile private var deferredLock: Boolean? = null
+
+    /** Hay una operación que usa la DEK (cifrar, descifrar, generar un PDF…): no se bloquea hasta que termine. */
+    val isBusy: Boolean get() = busyCount.get() > 0
+
+    /** Marca el comienzo de una operación larga (emparejar SIEMPRE con [endBusy] en un finally). */
+    fun beginBusy() {
+        busyCount.incrementAndGet()
+        touch()
+    }
+
+    /** Fin de la operación: si mientras tanto se pidió bloquear, se bloquea ahora. */
+    fun endBusy() {
+        val left = busyCount.decrementAndGet().coerceAtLeast(0)
+        if (left == 0) busyCount.set(0)
+        touch()
+        if (left == 0) {
+            val pending = deferredLock
+            deferredLock = null
+            if (pending != null && isUnlocked) lock(wipeTemp = pending)
+        }
+    }
+
+    /** Ejecuta [block] como operación en curso ([beginBusy] / [endBusy]). */
+    inline fun <T> busy(block: () -> T): T {
+        beginBusy()
+        try {
+            return block()
+        } finally {
+            endBusy()
+        }
+    }
+
+    /**
+     * Bloqueo «automático» (segundo plano, inactividad, salir de la Bóveda): si hay una operación en curso se aplaza hasta
+     * que termine (bloquear a mitad borraría la DEK y la operación fallaría). Devuelve true si bloqueó ya.
+     */
+    fun lockWhenIdle(wipeTemp: Boolean = true): Boolean {
+        if (!isUnlocked) return false
+        if (isBusy) {
+            // se borra el temporal si alguna de las peticiones lo pide (lo más seguro)
+            deferredLock = (deferredLock ?: false) || wipeTemp
+            return false
+        }
+        lock(wipeTemp)
+        return true
+    }
+
     /** Bloquea pero deja los temporales (se acaba de compartir uno: quien llama los borra a los pocos minutos). */
     fun lockKeepingTemp() = lock(wipeTemp = false)
 
     private fun lock(wipeTemp: Boolean) {
+        deferredLock = null
         synchronized(lock) {
             dek?.fill(0)
             dek = null
@@ -184,6 +237,11 @@ class VaultStore(
 
     /** Bloquea si venció la inactividad; devuelve true si bloqueó. */
     fun lockIfIdle(now: Long = clock(), timeout: VaultLockTimeout = config().timeout): Boolean {
+        if (isBusy) {
+            // una operación larga (sin toques: la capa de progreso los bloquea) cuenta como actividad
+            touch(now)
+            return false
+        }
         if (!idleExpired(now, timeout)) return false
         lock()
         return true
