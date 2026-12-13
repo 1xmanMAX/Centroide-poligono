@@ -141,7 +141,7 @@ internal fun GeoPickScreen(
                 Text(
                     listOfNotNull(
                         "${db.fotos.size} fotos",
-                        db.incidencias.count { it.abierta }.takeIf { it > 0 }?.let { "$it incidencia(s) abierta(s)" },
+                        db.incidencias.count { it.abierta }.takeIf { it > 0 }?.let { (if (it == 1) "1 incidencia abierta" else "$it incidencias abiertas") },
                         p.entidad.takeIf { it.isNotBlank() },
                     ).joinToString(" · "),
                     color = ui.secondaryLabel, style = MaterialTheme.typography.bodySmall,

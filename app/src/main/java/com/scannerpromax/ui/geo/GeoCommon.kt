@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -36,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -47,6 +51,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+/** Ancho máximo del contenido de las listas de Foto GPS (legible en tabletas y en horizontal). */
+internal val ANCHO_MAX_CONTENIDO = 720.dp
 
 /** Pantalla de lista con cabecera grande (estilo del resto de la app). */
 @Composable
@@ -63,17 +70,20 @@ internal fun GeoListScreen(
     content: LazyListScope.() -> Unit,
 ) {
     val ui = MaterialTheme.ui
-    Column(Modifier.fillMaxSize().background(ui.groupedBackground).statusBarsPadding()) {
+    // imePadding: con edge-to-edge el teclado no redimensiona la ventana; sin esto taparía campos y botones.
+    // Contenido con ancho máximo (tabletas / horizontal: no se estira de lado a lado).
+    Column(Modifier.fillMaxSize().background(ui.groupedBackground).statusBarsPadding().imePadding()) {
         LargeTitleHeader(title = title, onBack = onBack, subtitle = subtitle, actions = actions)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                Modifier.fillMaxSize().then(listModifier), state = listState ?: rememberLazyListState(),
+                Modifier.fillMaxSize().widthIn(max = ANCHO_MAX_CONTENIDO).then(listModifier), state = listState ?: rememberLazyListState(),
                 contentPadding = PaddingValues(bottom = 24.dp), content = content,
             )
             overlay()
         }
         if (bottom != null) Column(
-            Modifier.fillMaxWidth().background(ui.groupedBackground).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().background(ui.groupedBackground).navigationBarsPadding()
+                .wrapContentWidth().widthIn(max = ANCHO_MAX_CONTENIDO).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = bottom,
         )

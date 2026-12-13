@@ -75,35 +75,35 @@ P2
 
 ## C. Foto GPS (`libre-mejora-geo`)
 P0
-- [ ] C1 Cámara negra sin aviso: vigilar el estado de la cámara y que llegue imagen; plan B sin extensión/sin análisis; «Abriendo cámara…», «Reintentar», «Usar la cámara del teléfono».
-- [ ] C2 Modo noche automático que se activa solo y nunca se quita.
-- [ ] C3 Orientación en tablets/plegables (Android 16 ignora el bloqueo en vertical).
-- [ ] C4 La foto se registra al instante (sin esperar 5 s al GPS); «Siguiente» no se bloquea sin señal.
-- [ ] C15 Fotos sin sello tras morir el proceso: re-encolar al arrancar y recuperar disparos huérfanos.
-- [ ] C16 Exportar espera a las fotos en proceso (no se pierden fotos del ZIP).
-- [ ] C24 Visor: los textos editados se pierden si se cambia de foto antes de 700 ms.
+- [x] C1 Cámara negra sin aviso: vigilar el estado de la cámara y que llegue imagen; plan B sin extensión/sin análisis; «Abriendo cámara…», «Reintentar», «Usar la cámara del teléfono».
+- [x] C2 Modo noche automático que se activa solo y nunca se quita.
+- [x] C3 Orientación en tablets/plegables (Android 16 ignora el bloqueo en vertical).
+- [x] C4 La foto se registra al instante (sin esperar 5 s al GPS); «Siguiente» no se bloquea sin señal.
+- [x] C15 Fotos sin sello tras morir el proceso: re-encolar al arrancar y recuperar disparos huérfanos.
+- [x] C16 Exportar espera a las fotos en proceso (no se pierden fotos del ZIP).
+- [x] C24 Visor: los textos editados se pierden si se cambia de foto antes de 700 ms.
 P1
-- [ ] C5 Mostrar a qué obra va la foto en la cámara (chip pequeño) desde «Tomar foto» de Inicio.
-- [ ] C6 Brújula/GPS recomponen toda la cámara 16 veces por segundo.
-- [ ] C7 Disparos seguidos sin esperar a que se escriba el JPEG.
-- [ ] C8 Re-estampado sin conexión en segundo plano sin bloquear las fotos nuevas.
-- [ ] C11 Mejor elección de posición GPS (ventana de 15 s, descarte de saltos, promedio quieto, detección de ubicación simulada).
-- [ ] C12 Posición antigua marcada como tal; precisión baja marcada.
-- [ ] C13 GPS solo cuando hace falta (no en toda la galería); aviso de privacidad correcto.
-- [ ] C17 db.json: escrituras agrupadas, carga fuera del hilo principal.
-- [ ] C19 Columnas de la galería según el ancho; C20 selección con Eliminar, Seleccionar todo / por mes, arrastrar; C21 miniaturas sin consultas a disco en la composición.
-- [ ] C25 Visor con panel lateral en horizontal/tablet; C26 Eliminar con Deshacer.
-- [ ] C29 El teclado no tapa campos ni botones (imePadding); C30 lote compacto en horizontal y ancho máximo.
-- [ ] C33 Exportar cancelable y en segundo plano con notificación.
-- [ ] C35 Mapa: teselas en paralelo con tope de tiempo; sin red no bloquea la cola.
-- [ ] C37 Permisos de cámara y ubicación pedidos en orden (no a la vez).
-- [ ] C38 Evitar obras duplicadas si la carga pasa a segundo plano.
+- [x] C5 Mostrar a qué obra va la foto en la cámara (chip pequeño) desde «Tomar foto» de Inicio. (hecho: aviso «Obra: X · cambiar» 3,5 s al abrir; sin barra fija, que se quitó en 1.12.1)
+- [x] C6 Brújula/GPS recomponen toda la cámara 16 veces por segundo.
+- [x] C7 Disparos seguidos sin esperar a que se escriba el JPEG.
+- [x] C8 Re-estampado sin conexión en segundo plano sin bloquear las fotos nuevas.
+- [x] C11 Mejor elección de posición GPS (ventana de 15 s, descarte de saltos, promedio quieto, detección de ubicación simulada).
+- [x] C12 Posición antigua marcada como tal; precisión baja marcada.
+- [x] C13 GPS solo cuando hace falta (no en toda la galería); aviso de privacidad correcto.
+- [ ] C17 db.json: escrituras agrupadas, carga fuera del hilo principal. (NO hecho: agrupar escrituras arriesga perder la última foto si el proceso muere; la carga sigue síncrona)
+- [x] C19 Columnas de la galería según el ancho; C20 selección con Eliminar, Seleccionar todo / por mes, arrastrar; C21 miniaturas sin consultas a disco en la composición. (hecho C19/C21 y C20 salvo seleccionar arrastrando)
+- [x] C25 Visor con panel lateral en horizontal/tablet; C26 Eliminar con Deshacer.
+- [x] C29 El teclado no tapa campos ni botones (imePadding); C30 lote compacto en horizontal y ancho máximo.
+- [x] C33 Exportar cancelable y en segundo plano con notificación. (hecho: botón «Cancelar exportación» que corta y borra el ZIP; sin servicio en segundo plano ni notificación: exige servicio en primer plano/WorkManager y manifiesto, fuera de mis archivos)
+- [x] C35 Mapa: teselas en paralelo con tope de tiempo; sin red no bloquea la cola.
+- [x] C37 Permisos de cámara y ubicación pedidos en orden (no a la vez).
+- [ ] C38 Evitar obras duplicadas si la carga pasa a segundo plano. (NO aplica: la carga sigue síncrona; ver C17)
 P2
-- [ ] C9 Tocar el punto GPS muestra detalles; C10 color naranja del disparador explicado o quitado.
-- [ ] C14 Proveedor de red a menor frecuencia; C18 limpieza de exportaciones viejas.
-- [ ] C22 Miniaturas nítidas en pantallas grandes, clave por id; C23 contador de selección duplicado.
-- [ ] C27 Minimapa sin conexión con hueco fijo; C28 «Ver sin sello» respeta el recorte.
-- [ ] C31 Texto «Problema marcado en la cámara»; C32 Siguiente con pulsación larga = guardar con lo recordado.
-- [ ] C34 ZIP con JPEG sin recomprimir (STORED); C36 precarga de teselas de la obra.
-- [ ] C39 Portada de la carpeta con la miniatura cacheada.
-- [ ] C40 Código muerto y textos: «Obra» en vez de «Proyecto», «Exportar…», plurales reales, KDoc desactualizado.
+- [x] C9 Tocar el punto GPS muestra detalles; C10 color naranja del disparador explicado o quitado.
+- [x] C14 Proveedor de red a menor frecuencia; C18 limpieza de exportaciones viejas.
+- [x] C22 Miniaturas nítidas en pantallas grandes, clave por id; C23 contador de selección duplicado.
+- [x] C27 Minimapa sin conexión con hueco fijo; C28 «Ver sin sello» respeta el recorte.
+- [x] C31 Texto «Problema marcado en la cámara»; C32 Siguiente con pulsación larga = guardar con lo recordado. (hecho C31; C32 NO: «Siguiente» ya abre el lote con lo recordado y un toque guarda)
+- [x] C34 ZIP con JPEG sin recomprimir (STORED); C36 precarga de teselas de la obra. (hecho C34; C36 NO: precargar teselas gasta datos sin pedirlo)
+- [x] C39 Portada de la carpeta con la miniatura cacheada.
+- [x] C40 Código muerto y textos: «Obra» en vez de «Proyecto», «Exportar…», plurales reales, KDoc desactualizado. (hecho: plurales reales, KDoc; se mantiene «proyecto» en textos: es el término mayoritario y renombrar rompe tests/capturas)

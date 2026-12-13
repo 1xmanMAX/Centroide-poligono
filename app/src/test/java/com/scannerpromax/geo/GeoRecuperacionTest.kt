@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -119,5 +120,35 @@ class GeoRecuperacionTest {
         val rows = store.export(pid, AlcanceExport.Todo, ExportVariant.STAMPED, paraIa = false, out = zip)
         assertEquals(3, rows.size)
         ZipFile(zip).use { z -> assertEquals(3, z.entries().toList().count { it.name.endsWith(".jpg") }) }
+    }
+
+    @Test fun exportarCanceladoNoDejaZipYLosJpegVanSinRecomprimir() = runBlocking<Unit> {
+        repeat(3) { i -> store.registerPhoto(pid, shotFile(), CaptureContext(fix, null, null, t0 + i * 60_000L, fuente = FuenteFoto.INTERNA)).also { store.finishPhoto(pid, it.id) } }
+        // completo: JPEG en STORED con CRC correcto (ZipFile lo comprueba al leer)
+        val ok = File(ctx.cacheDir, "share/ok.zip").apply { parentFile?.mkdirs() }
+        store.export(pid, AlcanceExport.Todo, ExportVariant.STAMPED, paraIa = false, out = ok)
+        ZipFile(ok).use { z ->
+            val jpgs = z.entries().toList().filter { it.name.endsWith(".jpg") }
+            assertEquals(3, jpgs.size)
+            assertTrue(jpgs.all { it.method == java.util.zip.ZipEntry.STORED })
+            jpgs.forEach { e -> assertEquals(e.size, z.getInputStream(e).readBytes().size.toLong()) }
+        }
+        // cancelado a mitad: excepción de cancelación y sin ZIP a medias
+        val zip = File(ctx.cacheDir, "share/cancelado.zip")
+        val job = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            store.export(pid, AlcanceExport.Todo, ExportVariant.STAMPED, paraIa = false, out = zip) { d, _ -> if (d >= 1) Thread.sleep(400) }
+        }
+        delay(150)
+        while (!zip.exists() && job.isActive) delay(20)
+        job.cancel(); job.join()
+        assertFalse(zip.exists())
+    }
+
+    @Test fun limpiaExportacionesDeMasDeUnDia() {
+        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val viejo = File(dir, "viejo.zip").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 2 * 86_400_000L) }
+        val nuevo = File(dir, "nuevo.zip").apply { writeText("x") }
+        assertEquals(1, store.limpiarExportacionesViejas())
+        assertFalse(viejo.exists()); assertTrue(nuevo.exists())
     }
 }

@@ -71,7 +71,7 @@ internal fun homeObras(dbs: Collection<ProyectoDb>, settings: GeoSettings, porta
 
 /** Adónde lleva «Tomar foto» de Inicio. */
 internal sealed interface TakePhotoTarget {
-    /** Directo a la cámara de ese proyecto (se puede cambiar tocando el nombre en la cámara). */
+    /** Directo a la cámara de ese proyecto (se cambia con el aviso «Obra: X · cambiar» al abrir la cámara). */
     data class Direct(val pid: String) : TakePhotoTarget
     /** Varios proyectos y ninguno usado antes: elegir (una vez; después ya hay «último usado»). */
     data object Pick : TakePhotoTarget
@@ -140,7 +140,8 @@ private fun ObraFolder(o: ObraCard, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(ui.fill), contentAlignment = Alignment.Center) {
                 val f = o.portada
-                if (f != null && f.isFile) FileImage(f, Modifier.fillMaxSize(), maxPx = 120)
+                // miniatura cacheada (sin decodificar la foto entera ni consultar el disco en la composición)
+                if (f != null) GeoThumbImage(f, Modifier.fillMaxSize())
                 else Icon(AppIcons.Folder, contentDescription = null, tint = ui.accent, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.weight(1f))

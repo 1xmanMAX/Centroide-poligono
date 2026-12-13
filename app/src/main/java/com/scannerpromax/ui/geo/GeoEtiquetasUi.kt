@@ -164,7 +164,7 @@ internal fun EtiquetarDialog(
     val todas = lista + extra.value
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Etiquetar $n foto(s)") },
+        title = { Text("Etiquetar ${fotosTxt(n)}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EtiquetasSelector(todas, sel, onToggle = { e -> sel = if (Etiquetas.tiene(sel, e)) Etiquetas.quitarDeFoto(sel, e) else sel + e }, onNueva = { nueva = true })
@@ -263,7 +263,7 @@ internal fun GeoEtiquetasScreen(container: AppContainer, pid: String, onBack: ()
         AlertDialog(
             onDismissRequest = { borrando = null },
             title = { Text("¿Eliminar #$e?") },
-            text = { Text(if (n == 0) "No la lleva ninguna foto." else "Se quitará de $n foto(s) (las fotos no se borran). Si solo quieres ocultarla de las pestañas, archívala.") },
+            text = { Text(if (n == 0) "No la lleva ninguna foto." else "Se quitará de ${fotosTxt(n)} (las fotos no se borran). Si solo quieres ocultarla de las pestañas, archívala.") },
             confirmButton = { TextButton(onClick = { borrando = null; store.launchBackground { store.deleteEtiqueta(pid, e) } }) { Text("Eliminar", color = MaterialTheme.ui.red) } },
             dismissButton = { TextButton(onClick = { borrando = null }) { Text("Cancelar") } },
         )
@@ -280,7 +280,7 @@ private fun EtiquetaFila(e: Etiqueta, fotos: Int, acciones: List<Pair<String, ()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("#" + e.nombre, color = if (e.archivada) ui.secondaryLabel else ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text("$fotos foto(s)", color = ui.secondaryLabel, style = MaterialTheme.typography.labelMedium)
+            Text("${fotosTxt(fotos)}", color = ui.secondaryLabel, style = MaterialTheme.typography.labelMedium)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             acciones.forEach { (t, f) ->

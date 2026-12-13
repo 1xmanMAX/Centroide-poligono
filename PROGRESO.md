@@ -713,3 +713,13 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - Contenedor nuevo: SDK reinstalado. FALTA la llave de firma libre (libre-keystore.jks + keystore-libre.properties): pedida al usuario; sin ella no se firma el APK release.
 - To-do priorizada en docs/TODO_MEJORAS.md (A: inicio/ajustes/bóveda, B: escáner/editor/álbum/PDF, C: Foto GPS).
 - Agentes en worktrees: ramas libre-mejora-inicio, libre-mejora-escaner, libre-mejora-geo. Notas: /tmp/claude-0/bench/notes_mejora_<área>.md.
+
+### Foto GPS — rama libre-mejora-geo (2026-12-13)
+- Implementada la sección C de docs/TODO_MEJORAS.md (C1–C40 salvo C17/C38, y C32/C36 y la parte de notificación de C33).
+- Cámara: vigilante de imagen (PreviewWatchdog en CameraEngine, API añadida: previewStreaming, diagnostico, retry, capture con onStarted) con plan B sin extensión / sin análisis, «Abriendo cámara…», «Reintentar», «Cámara del teléfono»; modo noche automático con salida (NocheAuto) y luna manual; rotación relativa para tabletas.
+- Datos: registro al instante con GPS pendiente, recuperación tras muerte del proceso (recoverPending), exportar espera al procesado, textos del visor guardados al salir, borrar con deshacer.
+- GPS: FiltroGps (ventana 15 s, saltos, promedio quieto, simulada), posición antigua/baja precisión marcadas.
+- Galería/visor: columnas por ancho, miniaturas 512 px, panel lateral en horizontal/tableta, minimapa con hueco fijo, «sin sello» recortado, imePadding y ancho máximo 720 dp.
+- Exportar: cancelable (borra el ZIP), JPEG STORED con CRC, limpieza de temporales > 24 h.
+- Tests nuevos: PreviewWatchdogTest, FiltroGpsTest, GeoCamaraLogicaTest, BorradorTextosTest, GeoRecuperacionTest, GeoColumnasTest.
+- Pendiente: probar en dispositivo real (vigilante, plan B, noche automática, tabletas).

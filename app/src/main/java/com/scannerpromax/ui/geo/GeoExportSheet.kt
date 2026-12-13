@@ -212,6 +212,7 @@ internal fun ExportSheet(
     var nombreZip by remember { mutableStateOf<String?>(null) }
     var fase by remember { mutableStateOf(Fase.OPCIONES) }
     var progreso by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var trabajo by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var resultado by remember { mutableStateOf<Triple<File, Int, ResumenCompresion>?>(null) }
 
     val alcance: AlcanceExport? = when (tipo) {
@@ -246,16 +247,22 @@ internal fun ExportSheet(
         fase = Fase.EXPORTANDO
         progreso = null
         val nombre = GeoExport.archivoZip(nombreZip ?: porDefecto, porDefecto)
-        scope.launch {
+        trabajo = scope.launch {
             runCatching {
                 val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
                 val out = File(dir, nombre)
                 val rows = store.export(pid, a, sello, paraIa, out, calidad) { done, total -> progreso = done to total }
                 Triple(out, rows.size, ResumenCompresion.of(rows))
             }.onSuccess { resultado = it; fase = Fase.LISTO }
-                .onFailure { toast(ctx, "No se pudo exportar: ${it.message}"); fase = Fase.OPCIONES }
+                .onFailure {
+                    // cancelado por el usuario: sin aviso de error (el ZIP a medias ya se borró)
+                    if (it !is kotlinx.coroutines.CancellationException) toast(ctx, "No se pudo exportar: ${it.message}")
+                    fase = Fase.OPCIONES
+                }
+            trabajo = null
         }
     }
+    fun cancelarExportacion() { trabajo?.cancel(); trabajo = null; fase = Fase.OPCIONES; progreso = null }
 
     ModalBottomSheet(
         onDismissRequest = { if (!ocupado) onDismiss() },
@@ -323,8 +330,11 @@ internal fun ExportSheet(
                         if (pr != null && pr.second > 0 && pr.first < pr.second) {
                             (if (calidad.comprime) "Comprimiendo fotos " else "Preparando fotos ") + "${pr.first + 1} de ${pr.second}…"
                         } else "Preparando índice, mapa y manifiesto…",
-                        color = ui.secondaryLabel, modifier = Modifier.padding(top = 10.dp, bottom = 24.dp),
+                        color = ui.secondaryLabel, modifier = Modifier.padding(top = 10.dp, bottom = 8.dp),
                     )
+                    TextButton(onClick = ::cancelarExportacion, modifier = Modifier.align(Alignment.End).padding(bottom = 12.dp)) {
+                        Text("Cancelar exportación", color = ui.red)
+                    }
                 }
                 Fase.LISTO -> resultado?.let { r ->
                     ExportResultado(

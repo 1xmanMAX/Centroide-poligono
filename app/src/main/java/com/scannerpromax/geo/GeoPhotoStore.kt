@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1233,20 +1234,43 @@ class GeoPhotoStore(private val context: Context) {
         pid: String, alcance: AlcanceExport, variant: ExportVariant, paraIa: Boolean, out: File,
         compresion: CompresionExport = CompresionExport.ORIGINAL, onProgress: ((Int, Int) -> Unit)? = null,
     ): List<IndexRow> = withContext(Dispatchers.IO) {
+        limpiarExportacionesViejas()
         prepareForExport(pid, alcance)
         val db = db(pid) ?: throw IllegalStateException("Proyecto inexistente")
         val tmp = File(context.cacheDir, "geo_export_tmp").apply { deleteRecursively(); mkdirs() }
+        var ok = false
         try {
-            out.outputStream().use { o ->
+            val r = out.outputStream().use { o ->
                 GeoExport.writeZip(
                     db, alcance, variant, o, ::stampedFile, ::originalFile,
                     reduceForAi = if (paraIa) { m, _, b -> reduceForAi(m, b) } else null, tmpDir = tmp,
                     compresion = compresion,
                     compress = { m, st, a, b -> compressForExport(m, st, a, b, compresion) },
-                    onProgress = onProgress,
+                    // punto de cancelación entre foto y foto («Cancelar exportación»)
+                    onProgress = { d, t -> ensureActive(); onProgress?.invoke(d, t) },
                 )
             }
-        } finally { tmp.deleteRecursively() }
+            ok = true
+            r
+        } finally {
+            tmp.deleteRecursively()
+            if (!ok) out.delete() // cancelado o error: no queda un ZIP a medias
+        }
+    }
+
+    /**
+     * Borra los archivos temporales de compartir/exportar (`cache/share`, `geo_export_tmp`, `geo_clean`) de más de
+     * [edadMs]: ZIP de exportaciones anteriores que ya se compartieron. Lo del último día se conserva (puede estar
+     * subiéndose aún a otra app).
+     */
+    fun limpiarExportacionesViejas(edadMs: Long = 24 * 3600_000L, ahora: Long = System.currentTimeMillis()): Int {
+        var n = 0
+        for (nombre in listOf("share", "geo_export_tmp", "geo_clean")) {
+            File(context.cacheDir, nombre).walkBottomUp().forEach { f ->
+                if (f.name != nombre && ahora - f.lastModified() > edadMs && (f.isFile || f.list()?.isEmpty() == true) && f.delete()) n++
+            }
+        }
+        return n
     }
 
     /**

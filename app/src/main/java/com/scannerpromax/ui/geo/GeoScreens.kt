@@ -145,7 +145,7 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
                             subtitle = listOfNotNull(
                                 "${db.fotos.size} fotos",
                                 db.fotos.count { it.sinDatos }.takeIf { it > 0 }?.let { "$it sin datos" },
-                                if (open > 0) "$open incidencia(s) abierta(s)" else null,
+                                if (open > 0) (if (open == 1) "1 incidencia abierta" else "$open incidencias abiertas") else null,
                                 p.cui.takeIf { it.isNotBlank() }?.let { "CUI $it" },
                             ).joinToString(" · "),
                             icon = AppIcons.Folder,
@@ -523,7 +523,7 @@ internal fun GeoProjectScreen(
         store.launchBackground {
             val r = runCatching { store.tagPhotos(pid, ids, poner, quitar) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                r.onSuccess { toast(ctx, "Etiquetas cambiadas en $it foto(s)") }.onFailure { toast(ctx, "Error: ${it.message}") }
+                r.onSuccess { toast(ctx, "Etiquetas cambiadas en ${fotosTxt(it)}") }.onFailure { toast(ctx, "Error: ${it.message}") }
             }
         }
     }
@@ -547,7 +547,7 @@ internal fun GeoProjectScreen(
             store.launchBackground {
                 val r = runCatching { if (restore) store.restoreDates(pid, ids) else store.editDates(pid, ids, ajuste!!) }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    r.onSuccess { toast(ctx, if (restore) "Fecha original restaurada en ${it.size} foto(s)" else "Fecha y hora ajustadas en ${it.size} foto(s)") }
+                    r.onSuccess { toast(ctx, if (restore) "Fecha original restaurada en ${fotosTxt(it.size)}" else "Fecha y hora ajustadas en ${fotosTxt(it.size)}") }
                         .onFailure { toast(ctx, "Error: ${it.message}") }
                 }
             }

@@ -421,7 +421,7 @@ internal fun GeoProjectEditScreen(container: AppContainer, pid: String, onBack: 
             title = { Text("¿Quitar la partida ${pa.codigo}?") },
             text = {
                 Text(
-                    "La usan $nf foto(s)" + (if (ni > 0) " y $ni incidencia(s)" else "") +
+                    "La usan ${fotosTxt(nf)}" + (if (ni > 0) " y ${incidenciasTxt(ni)}" else "") +
                         ". Se quitará de ellas (quedarán «sin partida»); las fotos no se borran. Si solo quieres corregirla, usa «Editar».",
                 )
             },
@@ -633,7 +633,7 @@ internal fun RestampBanner(store: GeoPhotoStore, pid: String) {
                 LinearProgressIndicator(progress = { if (pr.total == 0) 1f else pr.done / pr.total.toFloat() }, modifier = Modifier.fillMaxWidth())
             } else Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Listo: ${pr.total - pr.failed} foto(s) con el sello nuevo" + if (pr.failed > 0) " (${pr.failed} sin original)" else "",
+                    "Listo: ${fotosTxt(pr.total - pr.failed)} con el sello nuevo" + if (pr.failed > 0) " (${pr.failed} sin original)" else "",
                     color = MaterialTheme.ui.label, modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { store.clearRestampProgress() }) { Text("OK") }
@@ -825,7 +825,7 @@ private fun DeleteProjectDialog(container: AppContainer, db: ProyectoDb, onDismi
                         }
                         if (fail > 0) {
                             working = null
-                            toast(ctx, "$fail foto(s) no se pudieron guardar: no se eliminó el proyecto")
+                            toast(ctx, "${fotosTxt(fail)} no se pudieron guardar: no se eliminó el proyecto")
                             return@launch
                         }
                     }

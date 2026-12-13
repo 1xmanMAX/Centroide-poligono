@@ -140,6 +140,17 @@ data class IndexRow(
  * resumen de incidencias (.xlsx + CSV) y puntos KML (Google Earth / QGIS). Sin Android: probado en la JVM.
  */
 object GeoExport {
+    /** ¿Entrada JPEG? (ya comprimida: va STORED en el ZIP). */
+    internal fun esJpeg(path: String): Boolean = path.endsWith(".jpg", true) || path.endsWith(".jpeg", true)
+
+    /** CRC-32 de [f] (para las entradas STORED). */
+    internal fun crc32(f: File): Long {
+        val c = java.util.zip.CRC32()
+        val buf = ByteArray(64 * 1024)
+        f.inputStream().use { i -> while (true) { val n = i.read(buf); if (n < 0) break; c.update(buf, 0, n) } }
+        return c.value
+    }
+
     private fun day(ms: Long, zone: ZoneId) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().toEpochDay()
 
     /** Nombre seguro para archivos y carpetas (sin / \ : * ? " < > |; acentos se conservan). */
@@ -259,7 +270,13 @@ object GeoExport {
             }
             fun putFile(path: String, f: File) {
                 val e = ZipEntry(path).apply { time = f.lastModified() }
-                // JPEG ya comprimido: STORED sería ideal, pero exige CRC previo; DEFLATE apenas cuesta
+                // JPEG ya comprimido: STORED (sin recomprimir; DEFLATE gasta CPU para ganar ~1 %). Exige tamaño y CRC
+                // antes de escribir: una pasada de lectura extra (rápida, solo CRC32).
+                if (esJpeg(path)) {
+                    e.method = ZipEntry.STORED
+                    e.size = f.length(); e.compressedSize = e.size
+                    e.crc = crc32(f)
+                }
                 zip.putNextEntry(e); f.inputStream().use { it.copyTo(zip, 64 * 1024) }; zip.closeEntry()
             }
             val variants = when (variant) {

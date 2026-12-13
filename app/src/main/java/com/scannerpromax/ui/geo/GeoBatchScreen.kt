@@ -204,7 +204,7 @@ internal fun GeoBatchScreen(
         busy = true
         scope.launch {
             runCatching { if (restore) store.restoreDates(pid, ids) else store.editDates(pid, ids, ajuste!!) }
-                .onSuccess { toast(ctx, if (restore) "Fecha original restaurada en ${it.size} foto(s)" else "Fecha y hora ajustadas en ${it.size} foto(s)") }
+                .onSuccess { toast(ctx, if (restore) "Fecha original restaurada en ${fotosTxt(it.size)}" else "Fecha y hora ajustadas en ${fotosTxt(it.size)}") }
                 .onFailure { toast(ctx, "Error: ${it.message}") }
             busy = false
         }
@@ -216,7 +216,7 @@ internal fun GeoBatchScreen(
         scope.launch {
             runCatching { store.applyBatch(pid, fotos.map { it.id }, state.toDatos()) }
                 .onSuccess { inc ->
-                    toast(ctx, "Guardado en ${fotos.size} foto(s)" + (inc?.let { " · ${it.codigo} ${state.fase.label}" + if (!it.abierta) " (cerrada)" else "" } ?: ""))
+                    toast(ctx, "Guardado en ${fotosTxt(fotos.size)}" + (inc?.let { " · ${it.codigo} ${state.fase.label}" + if (!it.abierta) " (cerrada)" else "" } ?: ""))
                     busy = false
                     then()
                 }
@@ -227,20 +227,29 @@ internal fun GeoBatchScreen(
 
     GeoListScreen(
         title = "Datos del lote",
-        subtitle = "${p.nombre} · ${fotos.size} foto(s)",
+        subtitle = "${p.nombre} · ${fotosTxt(fotos.size)}",
         onBack = onBack,
         bottom = {
             val enabled = !busy && fotos.isNotEmpty()
             if (fromCamera) {
-                Button(onClick = { save(onContinue) }, enabled = enabled, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    else Text(if (vacio) "Guardar sin descripción y seguir" else "Guardar y seguir tomando")
+                // poca altura (horizontal): los dos botones en una fila para dejar sitio al formulario
+                val bajo = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+                val seguir: @Composable (Modifier) -> Unit = { mod ->
+                    Button(onClick = { save(onContinue) }, enabled = enabled, modifier = mod.height(if (bajo) 48.dp else 56.dp)) {
+                        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                        else Text(if (vacio) "Guardar sin descripción y seguir" else "Guardar y seguir tomando", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                OutlinedButton(onClick = { save(onFinish) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Guardar y terminar") }
+                val terminar: @Composable (Modifier) -> Unit = { mod ->
+                    OutlinedButton(onClick = { save(onFinish) }, enabled = enabled, modifier = mod) { Text("Guardar y terminar", maxLines = 1) }
+                }
+                if (bajo) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    terminar(Modifier.weight(1f).height(48.dp)); seguir(Modifier.weight(1.4f))
+                } else { seguir(Modifier.fillMaxWidth()); terminar(Modifier.fillMaxWidth()) }
             } else {
                 Button(onClick = { save(onBack) }, enabled = enabled, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    else Text(if (vacio) "Guardar sin descripción (${fotos.size})" else "Guardar en ${fotos.size} foto(s)")
+                    else Text(if (vacio) "Guardar sin descripción (${fotos.size})" else "Guardar en ${fotosTxt(fotos.size)}")
                 }
             }
         },
@@ -272,6 +281,7 @@ internal fun GeoBatchScreen(
             abiertas = db.incidencias.filter { it.abierta || it.id == state.incidencia },
             etiquetas = p.etiquetas,
             onNuevaEtiqueta = { nuevaEtiqueta = true },
+            problemaDesdeCamara = lote?.problema == true,
             onNewPartida = { code ->
                 scope.launch {
                     val line = code.trim()
@@ -312,6 +322,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.batchFormItems(
     frecuentes: List<String> = emptyList(),
     etiquetas: List<com.scannerpromax.geo.Etiqueta> = emptyList(),
     onNuevaEtiqueta: () -> Unit = {},
+    /** El problema se marcó en la cámara (si no, se marcó aquí con el interruptor). */
+    problemaDesdeCamara: Boolean = false,
 ) {
     item {
         SectionLabel("Descripción (opcional, igual para todas)")
@@ -347,7 +359,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.batchFormItems(
     }
     item {
         if (state.problema) {
-            SectionLabel("Problema marcado en la cámara")
+            SectionLabel(if (problemaDesdeCamara) "Problema marcado en la cámara" else "Hay un problema")
             Card {
                 ProblemToggle(
                     ShootControlsState(
