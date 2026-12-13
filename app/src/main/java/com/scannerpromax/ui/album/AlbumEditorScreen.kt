@@ -17,6 +17,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import com.scannerpromax.ui.components.MoreMenuItem
+import com.scannerpromax.ui.components.MoreMenu
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -186,8 +199,10 @@ internal fun AlbumEditorScreen(
 
     // ---------------------------------------------------------------- vistas previas (resolución de pantalla)
     val bgFile = page?.background?.let { bg -> (bg.preview ?: bg.file)?.takeIf { bg.kind != BackgroundKind.BLANK } }
+    // B34: al cambiar de hoja se conserva el fondo anterior hasta tener el nuevo (sin parpadeo en blanco).
     val bgImage by produceState<ImageBitmap?>(null, albumId, bgFile) {
-        value = bgFile?.let { rel ->
+        if (bgFile == null) { value = null; return@produceState }
+        value = bgFile.let { rel ->
             withContext(Dispatchers.IO) {
                 runCatching { AlbumRenderer.decodeSampled(store.file(albumId, rel), 1600)?.asImageBitmap() }.getOrNull()
             }
@@ -203,8 +218,11 @@ internal fun AlbumEditorScreen(
             } ?: continue
             stickerCache[rel] = img
         }
-        // límite de memoria: sólo los de esta hoja si hay muchos
-        if (stickerCache.size > 40) stickerCache.keys.filter { it !in wanted }.forEach { stickerCache.remove(it) }
+        // B31: límite por MEMORIA (antes 40 imágenes de hasta 900 px, ~130-170 MB): se quitan las de otras hojas, las más
+        // antiguas primero, hasta quedar por debajo de 1/8 del montón (1/12 en gama baja).
+        val budget = StickerCachePolicy.budgetBytes(Runtime.getRuntime().maxMemory(), container.deviceTier.isLowRam)
+        StickerCachePolicy.evict(stickerCache.mapValues { (_, b) -> b.width.toLong() * b.height * 4 }, wanted.toSet(), budget)
+            .forEach { stickerCache.remove(it) }
     }
 
     // ---------------------------------------------------------------- diálogos y tareas
@@ -271,29 +289,12 @@ internal fun AlbumEditorScreen(
     BackHandler { if (selectedId != null) selectedId = null else exit() }
 
     Box(Modifier.fillMaxSize().background(ui.groupedBackground)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // ---------------------------------------------------------- barra superior
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconCircleButton(AppIcons.Back, "Atrás", onClick = exit)
-                Text(
-                    a?.title ?: "Álbum",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ui.label,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clickable { showRename = true },
-                )
-                @Suppress("UNUSED_EXPRESSION") historyTick
-                IconCircleButton(AppIcons.Undo, "Deshacer", onClick = { restore(history?.undo()) }, enabled = history?.canUndo == true)
-                Spacer(Modifier.width(8.dp))
-                IconCircleButton(AppIcons.Redo, "Rehacer", onClick = { restore(history?.redo()) }, enabled = history?.canRedo == true)
-                Spacer(Modifier.width(8.dp))
-                IconCircleButton(AppIcons.Export, "Exportar", onClick = { showExport = true }, containerColor = ui.accent, contentColor = ui.onAccent, enabled = pages.isNotEmpty())
-            }
-
+        // B29: en horizontal (o tablet apaisada) tira de hojas a la izquierda, hoja en el centro y acciones en un rail.
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+            val wide = maxWidth > maxHeight * 1.05f
+            val sheetArea: @Composable (Modifier) -> Unit = { m ->
             // ---------------------------------------------------------- hoja
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(m) {
                 if (page != null) {
                     AlbumSheetView(
                         page = page,
@@ -317,6 +318,8 @@ internal fun AlbumEditorScreen(
                 }
             }
 
+            }
+            val actionsArea: @Composable (Boolean) -> Unit = { vertical ->
             // ---------------------------------------------------------- acciones
             if (page != null) {
                 val pid = page.id
@@ -324,7 +327,8 @@ internal fun AlbumEditorScreen(
                     val sid = selected.id
                     val st = selected.sticker
                     fun slotOp(f: (AlbumSlot) -> AlbumSlot) = commit(AlbumOps.updateSlot(pages, pid, sid, f))
-                    ActionRow {
+                    var more by remember(sid) { mutableStateOf(false) }
+                    ActionRow(vertical) {
                         Action(AppIcons.Camera, if (st == null) "Escanear" else "Reescanear", highlight = true) { onScanSlot(pid, sid) }
                         Action(AppIcons.Gallery, "Galería") {
                             gallerySlot = pid to sid
@@ -334,40 +338,53 @@ internal fun AlbumEditorScreen(
                                 gallerySlot = null; toast("No hay una galería disponible")
                             }
                         }
-                        if (st != null) {
-                            Action(AppIcons.Crop, "Recortar") { onCropSlot(pid, sid, null) }
-                            Action(AppIcons.Resolution, if (st.fit == StickerFit.COVER) "Encajar" else "Rellenar") {
-                                slotOp { s -> s.copy(sticker = s.sticker?.copy(fit = if (st.fit == StickerFit.COVER) StickerFit.FIT else StickerFit.COVER)) }
-                            }
-                            Action(AppIcons.RotateRight, "Girar foto") { slotOp { s -> s.copy(sticker = s.sticker?.copy(rotation = (st.rotation + 90) % 360)) } }
-                            Action(AppIcons.Close, "Quitar foto") { slotOp { it.copy(sticker = null) } }
-                        }
-                        Action(AppIcons.Rotate, "Girar 90°") {
-                            slotOp { s -> AlbumGeometry.withBox(s, AlbumGeometry.rotated90(AlbumGeometry.box(s, page)), page) }
-                        }
-                        Action(AppIcons.Speed, "Ángulo") { showAngle = true }
-                        Action(AppIcons.Resolution, "Medidas") { showSize = sid }
-                        Action(AppIcons.Lock, if (selected.keepAspect) "Proporcional" else "Libre", highlight = selected.keepAspect) {
-                            slotOp { it.copy(keepAspect = !it.keepAspect) }
-                        }
-                        Action(AppIcons.Duplicate, "Duplicar") {
-                            AlbumOps.duplicateSlot(page, sid)?.let { (np, s) -> commit(AlbumOps.updatePage(pages, pid) { np }); selectedId = s.id }
-                        }
+                        if (st != null) Action(AppIcons.Crop, "Recortar") { onCropSlot(pid, sid, null) }
                         Action(AppIcons.Trash, "Eliminar", destructive = true) {
                             commit(AlbumOps.updatePage(pages, pid) { p -> p.copy(slots = p.slots.filter { it.id != sid }) })
                             selectedId = null
                         }
+                        // B30: el resto, en «Más» (antes 11 acciones en una fila con desplazamiento)
+                        Box {
+                            Action(AppIcons.More, "Más") { more = true }
+                            MoreMenu(
+                                expanded = more,
+                                onDismissRequest = { more = false },
+                                width = 260.dp,
+                                groups = listOfNotNull(
+                                    if (st != null) listOf(
+                                        MoreMenuItem(if (st.fit == StickerFit.COVER) "Encajar la foto" else "Rellenar el recuadro", AppIcons.Resolution) {
+                                            slotOp { s -> s.copy(sticker = s.sticker?.copy(fit = if (st.fit == StickerFit.COVER) StickerFit.FIT else StickerFit.COVER)) }
+                                        },
+                                        MoreMenuItem("Girar la foto", AppIcons.RotateRight) { slotOp { s -> s.copy(sticker = s.sticker?.copy(rotation = (st.rotation + 90) % 360)) } },
+                                        MoreMenuItem("Quitar la foto", AppIcons.Close) { slotOp { it.copy(sticker = null) } },
+                                    ) else null,
+                                    listOf(
+                                        MoreMenuItem("Girar el recuadro 90°", AppIcons.Rotate) {
+                                            slotOp { s -> AlbumGeometry.withBox(s, AlbumGeometry.rotated90(AlbumGeometry.box(s, page)), page) }
+                                        },
+                                        MoreMenuItem("Ángulo…", AppIcons.Sparkles) { showAngle = true },
+                                        MoreMenuItem("Medidas…", AppIcons.Crop) { showSize = sid },
+                                        MoreMenuItem(if (selected.keepAspect) "Proporción libre" else "Mantener proporción", AppIcons.Lock) {
+                                            slotOp { it.copy(keepAspect = !it.keepAspect) }
+                                        },
+                                        MoreMenuItem("Duplicar", AppIcons.Duplicate) {
+                                            AlbumOps.duplicateSlot(page, sid)?.let { (np, s) -> commit(AlbumOps.updatePage(pages, pid) { np }); selectedId = s.id }
+                                        },
+                                    ),
+                                ),
+                            )
+                        }
                     }
                 } else {
-                    ActionRow {
+                    ActionRow(vertical) {
                         Action(AppIcons.Plus, "Recuadro", highlight = true) { showSize = "" }
                         Action(AppIcons.RotateRight, "Girar hoja") { commit(AlbumOps.updatePage(pages, pid) { AlbumGeometry.rotatePage(it, true) }) }
                         Action(AppIcons.Gallery, "Fondo") { bgMode = "bg"; bgPickerFor = "bg" }
                         Action(AppIcons.Page, "Hoja nueva") { bgMode = "new"; bgPickerFor = "new" }
-                        if (pageIndex > 0) Action(AppIcons.Back, "Mover") {
+                        if (pageIndex > 0) Action(AppIcons.Back, "Antes", description = "Mover la hoja antes") {
                             commit(AlbumOps.movePage(pages, pid, -1)); pageIndex--
                         }
-                        if (pageIndex < pages.lastIndex) Action(AppIcons.Chevron, "Mover") {
+                        if (pageIndex < pages.lastIndex) Action(AppIcons.Chevron, "Después", description = "Mover la hoja después") {
                             commit(AlbumOps.movePage(pages, pid, 1)); pageIndex++
                         }
                         if (pages.size > 1) Action(AppIcons.Trash, "Borrar hoja", destructive = true) { confirmDeletePage = true }
@@ -375,6 +392,8 @@ internal fun AlbumEditorScreen(
                 }
             }
 
+            }
+            val stripRow: @Composable () -> Unit = {
             // ---------------------------------------------------------- tira de hojas
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -391,6 +410,58 @@ internal fun AlbumEditorScreen(
                     ) { Icon(AppIcons.Plus, contentDescription = "Añadir hoja", tint = ui.accent) }
                 }
             }
+            }
+            val stripColumn: @Composable () -> Unit = {
+            // ---------------------------------------------------------- tira de hojas
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.width(96.dp).fillMaxHeight(),
+            ) {
+                itemsIndexed(pages, key = { _, p -> p.id }) { i, p ->
+                    PageThumb(container, albumId, p, i + 1, i == pageIndex) { pageIndex = i; selectedId = null }
+                }
+                item(key = "add") {
+                    Box(
+                        Modifier.size(56.dp, 76.dp).clip(RoundedCornerShape(8.dp)).background(ui.card).clickable { bgMode = "new"; bgPickerFor = "new" },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(AppIcons.Plus, contentDescription = "Añadir hoja", tint = ui.accent) }
+                }
+            }
+            }
+        Column(Modifier.fillMaxSize()) {
+            // ---------------------------------------------------------- barra superior
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconCircleButton(AppIcons.Back, "Atrás", onClick = exit)
+                Text(
+                    a?.title ?: "Álbum",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ui.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clickable(role = Role.Button, onClickLabel = "Renombrar") { showRename = true },
+                )
+                @Suppress("UNUSED_EXPRESSION") historyTick
+                IconCircleButton(AppIcons.Undo, "Deshacer", onClick = { restore(history?.undo()) }, enabled = history?.canUndo == true)
+                Spacer(Modifier.width(8.dp))
+                IconCircleButton(AppIcons.Redo, "Rehacer", onClick = { restore(history?.redo()) }, enabled = history?.canRedo == true)
+                Spacer(Modifier.width(8.dp))
+                IconCircleButton(AppIcons.Export, "Exportar", onClick = { showExport = true }, containerColor = ui.accent, contentColor = ui.onAccent, enabled = pages.isNotEmpty())
+            }
+
+            if (wide) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    stripColumn()
+                    sheetArea(Modifier.weight(1f).fillMaxHeight())
+                    Box(Modifier.width(104.dp).fillMaxHeight()) { actionsArea(true) }
+                }
+            } else {
+                sheetArea(Modifier.weight(1f).fillMaxWidth())
+                actionsArea(false)
+                stripRow()
+            }
+        }
         }
 
         ProgressHud(visible = busy != null, message = busy.orEmpty(), progress = busyProgress.takeIf { it >= 0f }, onCancel = { busyJob?.cancel() })
@@ -572,20 +643,56 @@ private fun startShare(context: android.content.Context, container: AppContainer
 
 // -------------------------------------------------------------------------------------- piezas
 
+/** Caché de recortes del álbum limitada por memoria (lógica pura, probada en JVM). */
+internal object StickerCachePolicy {
+    fun budgetBytes(maxHeap: Long, lowRam: Boolean): Long = (maxHeap / if (lowRam) 12 else 8).coerceAtLeast(16L shl 20)
+
+    /**
+     * Claves a quitar de [sizes] (clave → bytes, en orden de inserción) para no pasar de [budget]: nunca las de [keep]
+     * (la hoja visible) y primero las más antiguas.
+     */
+    fun evict(sizes: Map<String, Long>, keep: Set<String>, budget: Long): List<String> {
+        var total = sizes.values.sum()
+        if (total <= budget) return emptyList()
+        val out = ArrayList<String>()
+        for ((k, b) in sizes) {
+            if (total <= budget) break
+            if (k in keep) continue
+            out += k
+            total -= b
+        }
+        return out
+    }
+}
+
 @Composable
-private fun ActionRow(content: @Composable ActionRowScope.() -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        ActionRowScope.content()
+private fun ActionRow(vertical: Boolean = false, content: @Composable ActionRowScope.() -> Unit) {
+    if (vertical) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) { ActionRowScope.content() }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        ) { ActionRowScope.content() }
     }
 }
 
 internal object ActionRowScope
 
 @Composable
-private fun ActionRowScope.Action(icon: ImageVector, label: String, highlight: Boolean = false, destructive: Boolean = false, onClick: () -> Unit) {
+private fun ActionRowScope.Action(
+    icon: ImageVector,
+    label: String,
+    highlight: Boolean = false,
+    destructive: Boolean = false,
+    /** Texto para TalkBack si la etiqueta corta no basta («Antes» → «Mover la hoja antes»). */
+    description: String? = null,
+    onClick: () -> Unit,
+) {
     val ui = MaterialTheme.ui
     val tint = when {
         destructive -> ui.red
@@ -593,7 +700,9 @@ private fun ActionRowScope.Action(icon: ImageVector, label: String, highlight: B
         else -> ui.label
     }
     Column(
-        Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
+        Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
+            .then(if (description != null) Modifier.semantics(mergeDescendants = true) { contentDescription = description } else Modifier)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(if (highlight) ui.accent.copy(alpha = 0.14f) else ui.card), contentAlignment = Alignment.Center) {
