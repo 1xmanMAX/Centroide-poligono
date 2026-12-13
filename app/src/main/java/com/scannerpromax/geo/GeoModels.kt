@@ -23,6 +23,10 @@ data class GeoFix(
     val satellitesVisible: Int? = null,
     val lastKnown: Boolean = false,
     val ageMs: Long = 0L,
+    /** Venía de una app de ubicación SIMULADA (opción de desarrollador): se marca en metadatos y manifiesto. */
+    val mock: Boolean = false,
+    /** > 1 = promedio de varias posiciones con el teléfono quieto ([FiltroGps]). */
+    val promediadas: Int? = null,
 ) {
     val utm: UtmCoord get() = Utm.fromLatLon(lat, lon)
 }
@@ -275,6 +279,11 @@ data class GeoPhotoMeta(
     val fechaRealZona: String? = null,
     val fechaRealOffsetMin: Int? = null,
     val fechaEditadaEnMs: Long? = null,
+    /**
+     * La posición aún se está esperando (la foto se registra al instante y la posición del GPS se le pone en cuanto
+     * llega, hasta 5 s). Si el proceso muere esperando, al recuperar queda sin posición (false).
+     */
+    val gpsPendiente: Boolean = false,
 ) {
     /** ¿La fecha y hora se editaron a mano? */
     val fechaEditada: Boolean get() = fechaRealMs != null

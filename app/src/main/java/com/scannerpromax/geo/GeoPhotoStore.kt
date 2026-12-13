@@ -48,6 +48,8 @@ data class CaptureContext(
     val loteId: String? = null,
     /** Se guarda «Sin datos» hasta que se rellena el formulario del lote. */
     val sinDatos: Boolean = false,
+    /** La posición llegará después ([GeoPhotoStore.processInBackground] con `fixPendiente`). */
+    val gpsPendiente: Boolean = false,
 )
 
 /**
@@ -512,7 +514,20 @@ class GeoPhotoStore(private val context: Context) {
             .distinct().joinToString(", ").ifBlank { a.getAddressLine(0) }
     }.getOrNull()
 
-    fun newShotFile(): File = File(context.cacheDir, "geo_shots/geo_${System.currentTimeMillis()}.jpg").apply { parentFile!!.mkdirs() }
+    /**
+     * Archivo temporal para un disparo de la cámara de la app. Con [pid] el nombre lleva el proyecto
+     * (`geo_<pid>__<ms>.jpg`): si el proceso muere antes de registrarlo, [recoverPending] lo recupera en su obra.
+     */
+    fun newShotFile(pid: String? = null): File {
+        val name = if (pid.isNullOrBlank()) "geo_${System.currentTimeMillis()}.jpg" else "geo_${pid}__${System.currentTimeMillis()}.jpg"
+        return File(shotsDir(), name).apply { parentFile!!.mkdirs() }
+    }
+
+    /** Archivo para la cámara del TELÉFONO (otra carpeta: su resultado puede llegar tras recrearse el proceso). */
+    fun newNativeShotFile(pid: String? = null): File =
+        File(context.cacheDir, "geo_native/geo_${pid.orEmpty()}__${System.currentTimeMillis()}.jpg").apply { parentFile!!.mkdirs() }
+
+    private fun shotsDir() = File(context.cacheDir, "geo_shots")
 
     /**
      * Guarda la foto [shot] (JPEG de la cámara; se mueve dentro del proyecto, sin recodificar = original intacto) y
@@ -545,7 +560,7 @@ class GeoPhotoStore(private val context: Context) {
                 progresiva = ctx.progresiva.trim(), incidenciaId = ctx.incidenciaId, fase = ctx.fase?.takeIf { ctx.incidenciaId != null },
                 fuente = ctx.fuente,
                 institution = db.proyecto.entidad.ifBlank { db.proyecto.contratista }, project = db.proyecto.nombre,
-                loteId = ctx.loteId, sinDatos = ctx.sinDatos,
+                loteId = ctx.loteId, sinDatos = ctx.sinDatos, gpsPendiente = ctx.gpsPendiente && ctx.fix == null,
                 // el sello de ESTE momento (cambiar luego el logo o el sello del proyecto no la altera)
                 stampLogos = db.proyecto.logos, stampCfg = db.proyecto.stamp, logoVersion = db.proyecto.logoVersion,
             )
@@ -572,11 +587,24 @@ class GeoPhotoStore(private val context: Context) {
         return restamp(pid, fid)
     }
 
-    /** Lanza [finishPhoto] en segundo plano (sigue aunque se cierre la pantalla); ver [processing]. */
-    fun processInBackground(pid: String, fid: String, onDone: suspend (GeoPhotoMeta?) -> Unit = {}): Job {
+    /**
+     * Lanza [finishPhoto] en segundo plano (sigue aunque se cierre la pantalla); ver [processing]. Con [fixPendiente]
+     * (foto registrada sin posición), primero se espera la posición y se guarda en la foto (con la hora GNSS si llega
+     * [gnssOffsetMs]); así el disparo nunca espera al GPS y [awaitProcessing] cubre también esa espera.
+     */
+    fun processInBackground(
+        pid: String, fid: String,
+        fixPendiente: (suspend () -> GeoFix?)? = null,
+        gnssOffsetMs: Long? = null,
+        onDone: suspend (GeoPhotoMeta?) -> Unit = {},
+    ): Job {
         val job = background.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             try {
+                if (fixPendiente != null) {
+                    val fix = runCatching { fixPendiente() }.getOrNull()
+                    runCatching { setPendingFix(pid, fid, fix, gnssOffsetMs) }
+                }
                 val m = runCatching { finishPhoto(pid, fid) }.getOrNull()
                 runCatching { onDone(m) }
             } finally {
@@ -589,6 +617,84 @@ class GeoPhotoStore(private val context: Context) {
         job.start()
         return job
     }
+
+    /** Pone la posición que llegó después del disparo (o ninguna) y quita la marca de «GPS pendiente». */
+    suspend fun setPendingFix(pid: String, fid: String, fix: GeoFix?, gnssOffsetMs: Long? = null) {
+        edit(pid) { db ->
+            db.copy(fotos = db.fotos.map { m ->
+                if (m.id != fid) m else m.copy(
+                    fix = m.fix ?: fix, gpsPendiente = false,
+                    gnssTimeMs = m.gnssTimeMs ?: if (fix?.provider == "gps" && gnssOffsetMs != null) m.capturaRealMs + gnssOffsetMs else null,
+                )
+            })
+        }
+    }
+
+    private val recovered = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Recuperación tras la muerte del proceso (una vez por proceso; se llama al abrir Foto GPS):
+     *  1. disparos de la cámara que quedaron en `cache/geo_shots` sin registrar (anteriores al arranque del proceso:
+     *     ninguno puede estar aún en curso) → se registran en su obra (el nombre lleva el proyecto; si no, la última
+     *     usada) en un lote «Sin datos» propio, con la hora del archivo;
+     *  2. fotos de la cámara del teléfono abandonadas (`cache/geo_native`, de hace más de 1 h);
+     *  3. fotos registradas sin `foto.jpg` (su sello en segundo plano se cortó) → se vuelven a poner en cola;
+     *  4. fotos con «GPS pendiente» → sin posición (ya no se puede saber).
+     * Devuelve el trabajo (null si ya se hizo en este proceso).
+     */
+    fun recoverPending(processStartWallMs: Long = processStartWallMs(), force: Boolean = false): Job? {
+        if (!recovered.compareAndSet(false, true) && !force) return null
+        return background.launch {
+            runCatching { recoverOrphanShots(shotsDir(), processStartWallMs) }
+            runCatching { recoverOrphanShots(File(context.cacheDir, "geo_native"), minOf(processStartWallMs, System.currentTimeMillis() - 3_600_000L)) }
+            for (db in _dbs.value.values) for (m in db.fotos) {
+                if (m.gpsPendiente && jobs[m.id] == null) runCatching { setPendingFix(db.proyecto.id, m.id, null) }
+                if (jobs[m.id] == null && !stampedFile(m).isFile && originalFile(m).isFile) processInBackground(db.proyecto.id, m.id)
+            }
+        }
+    }
+
+    private suspend fun recoverOrphanShots(dir: File, before: Long) {
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".jpg") && it.lastModified() < before }.orEmpty()
+        if (files.isEmpty()) return
+        val lotes = HashMap<String, String>()
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (f.length() == 0L) { f.delete(); continue }
+            val named = f.name.removePrefix("geo_").substringBefore("__", "").takeIf { f.name.contains("__") && it.isNotEmpty() }
+            val pid = named?.takeIf { _dbs.value.containsKey(it) }
+                ?: settings.value.proyectoActivo?.takeIf { _dbs.value.containsKey(it) }
+                ?: _dbs.value.values.maxByOrNull { it.proyecto.usadoMs }?.proyecto?.id
+                ?: continue
+            val lote = lotes.getOrPut(pid) { newLoteId() }
+            val m = registerPhoto(pid, f, CaptureContext(null, null, null, f.lastModified(), fuente = FuenteFoto.INTERNA, loteId = lote, sinDatos = true))
+            processInBackground(pid, m.id)
+        }
+    }
+
+    /** Hora de reloj (ms) a la que arrancó este proceso. */
+    private fun processStartWallMs(): Long = runCatching {
+        System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+    }.getOrDefault(0L)
+
+    /**
+     * Re-estampa con mapa, SIN bloquear las fotos nuevas, las que se estamparon sin conexión: en segundo plano, una a
+     * una y solo cuando no hay ninguna foto nueva en proceso; antes comprueba que sus teselas se pueden obtener (sin
+     * decodificar la foto). Una sola tanda a la vez.
+     */
+    fun restampOfflineInBackground(): Job? {
+        if (offlineJob?.isActive == true) return null
+        return background.launch {
+            for (db in _dbs.value.values) for (m in db.fotos) if (m.mapState == MapState.OFFLINE) {
+                while (_processing.value.isNotEmpty()) kotlinx.coroutines.delay(1_000)
+                val fix = m.fix ?: continue
+                val zoom = (m.stampCfg ?: db.proyecto.stamp).mapZoom
+                val tilesOk = runCatching { MapRenderer.tilesAvailable(fix, tiles, zoom) }.getOrDefault(false)
+                if (!tilesOk) return@launch // sin red de verdad: se intentará en otra ocasión
+                runCatching { restamp(db.proyecto.id, m.id) }
+            }
+        }.also { offlineJob = it }
+    }
+    @Volatile private var offlineJob: Job? = null
 
     /**
      * Tarea en el ámbito del almacén (no se cancela al salir de la pantalla): registrar una foto recién tomada no
@@ -1097,6 +1203,7 @@ class GeoPhotoStore(private val context: Context) {
         pid: String, alcance: AlcanceExport, variant: ExportVariant, paraIa: Boolean, out: File,
         compresion: CompresionExport = CompresionExport.ORIGINAL, onProgress: ((Int, Int) -> Unit)? = null,
     ): List<IndexRow> = withContext(Dispatchers.IO) {
+        prepareForExport(pid, alcance)
         val db = db(pid) ?: throw IllegalStateException("Proyecto inexistente")
         val tmp = File(context.cacheDir, "geo_export_tmp").apply { deleteRecursively(); mkdirs() }
         try {
@@ -1110,6 +1217,24 @@ class GeoPhotoStore(private val context: Context) {
                 )
             }
         } finally { tmp.deleteRecursively() }
+    }
+
+    /**
+     * Antes de exportar: espera a las fotos del [alcance] que aún se están procesando (sello, posición) y genera el
+     * sello de las que no lo tengan (proceso cortado); así ninguna foto falta en el ZIP. Devuelve cuántas siguen sin
+     * sello (original ilegible).
+     */
+    suspend fun prepareForExport(pid: String, alcance: AlcanceExport): Int {
+        val db0 = db(pid) ?: return 0
+        val ids = GeoExport.photosOf(db0, alcance).map { it.id }
+        awaitProcessing(ids)
+        var faltan = 0
+        for (id in ids) {
+            val m = photo(pid, id) ?: continue
+            if (!stampedFile(m).isFile && originalFile(m).isFile) runCatching { finishPhoto(pid, id) }
+            if (photo(pid, id)?.let { stampedFile(it).isFile } != true) faltan++
+        }
+        return faltan
     }
 
     /** Dimensiones (derechas) por archivo, para la estimación de tamaño (clave: ruta + fecha + bytes). */

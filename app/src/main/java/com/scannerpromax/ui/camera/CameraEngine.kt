@@ -303,6 +303,38 @@ internal class CameraEngine(
 
     /** Igual para las extensiones del fabricante: si una foto con extensión no llega, se vuelve a CameraX normal. */
     @Volatile private var extensionHangs = false
+
+    /** Plan B del vigilante: esta sesión sin ImageAnalysis (la vista previa no arrancaba con él). */
+    @Volatile private var noAnalysis = false
+
+    /** Vigilante de la vista previa (ver [PreviewWatchdog]). */
+    private val watchdog = PreviewWatchdog(if (tier.isLowRam || tier.cores <= 4) 6_000L else 3_500L)
+    private var watchdogJob: Job? = null
+    private var streamLive: LiveData<PreviewView.StreamState>? = null
+    private var cameraStateLive: LiveData<androidx.camera.core.CameraState>? = null
+    private val streamObserver = Observer<PreviewView.StreamState> { st ->
+        if (st == PreviewView.StreamState.STREAMING) { watchdog.emitiendo(); _streaming.value = true }
+        else { _streaming.value = false; watchdog.detenida() }
+        publishDiag()
+    }
+    private val cameraStateObserver = Observer<androidx.camera.core.CameraState> { cs ->
+        val e = cs.error ?: return@Observer
+        Log.w(TAG, "Estado de la cámara: ${cs.type} error ${e.code}", e.cause)
+        when (e.code) {
+            androidx.camera.core.CameraState.ERROR_CAMERA_IN_USE, androidx.camera.core.CameraState.ERROR_MAX_CAMERAS_IN_USE -> watchdog.ocupada()
+            androidx.camera.core.CameraState.ERROR_STREAM_CONFIG, androidx.camera.core.CameraState.ERROR_CAMERA_FATAL_ERROR ->
+                handleDecision(watchdog.errorGrave(), "error ${e.code} de la cámara")
+            else -> Unit
+        }
+    }
+
+    private val _streaming = MutableStateFlow(false)
+    /** La vista previa está mostrando imagen (primer cuadro recibido). Hasta entonces: «Abriendo cámara…». */
+    val previewStreaming: StateFlow<Boolean> = _streaming.asStateFlow()
+
+    private val _diag = MutableStateFlow("")
+    /** Diagnóstico corto de la cámara (configuración, estado de la vista previa, planes B) para Ajustes/avisos. */
+    val diagnostico: StateFlow<String> = _diag.asStateFlow()
     @Volatile private var prefsLoaded = false
 
     init {
@@ -437,10 +469,10 @@ internal class CameraEngine(
         val attempts = buildList {
             if (em != null && extMode != null) {
                 val analysisOk = runCatching { em.isImageAnalysisSupported(base, extMode) }.getOrDefault(false)
-                if (analysisOk) add(Attempt(extMode, true))
+                if (analysisOk && !noAnalysis) add(Attempt(extMode, true))
                 add(Attempt(extMode, false))
             }
-            add(Attempt(null, true))
+            if (!noAnalysis) add(Attempt(null, true))
             add(Attempt(null, false))
         }
         Log.i(TAG, "Cámara nivel $level, máximo 4:3 ${best?.let { "${it.width}x${it.height}" } ?: "?"}, extensión: ${extMode?.let { extName(it) } ?: "ninguna"}")
@@ -533,6 +565,70 @@ internal class CameraEngine(
         if (liveSource == LiveSource.PREVIEW) startPreviewDetection()
         _ready.value = true
         _error.value = null
+        armWatchdog(owner, cam)
+    }
+
+    /** Tras cada enlace: esperar el primer cuadro y vigilar los errores de la cámara (ver [PreviewWatchdog]). */
+    private fun armWatchdog(owner: LifecycleOwner, cam: Camera) {
+        val pv = previewViewRef ?: return
+        _streaming.value = false
+        watchdog.enlazado(hayPlanB = activeExtension != null || analysis != null)
+        streamLive?.removeObserver(streamObserver)
+        streamLive = pv.previewStreamState.also { it.observe(owner, streamObserver) }
+        cameraStateLive?.removeObserver(cameraStateObserver)
+        cameraStateLive = cam.cameraInfo.cameraState.also { it.observe(owner, cameraStateObserver) }
+        publishDiag()
+        if (watchdogJob?.isActive != true) watchdogJob = scope.launch {
+            while (isActive) {
+                delay(500)
+                val active = boundOwner?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
+                handleDecision(watchdog.tick(SystemClock.elapsedRealtime(), active), "sin imagen en ${watchdog.esperaMs} ms")
+            }
+        }
+    }
+
+    /** Aplica la decisión del vigilante (hilo principal). */
+    private fun handleDecision(d: PreviewWatchdog.Decision, why: String) {
+        if (released || d == PreviewWatchdog.Decision.NADA) return
+        if (d == PreviewWatchdog.Decision.RENDIRSE) {
+            Log.e(TAG, "La vista previa no arranca ($why) y no quedan configuraciones")
+            _error.value = "La cámara no muestra imagen"
+            publishDiag()
+            return
+        }
+        // Plan B: primero sin la extensión del fabricante (se recuerda como las extensiones que cuelgan la foto),
+        // después sin análisis en vivo.
+        if (activeExtension != null) {
+            Log.w(TAG, "Vista previa sin imagen con la extensión ${activeExtension?.let { extName(it) }} ($why): se vuelve a CameraX normal")
+            extensionHangs = true
+            runCatching { analysisExecutor.execute { runCatching { prefs.edit().putInt(KEY_EXT_HANG_COUNT, prefs.getInt(KEY_EXT_HANG_COUNT, 0) + 1).apply() } } }
+        } else {
+            Log.w(TAG, "Vista previa sin imagen con análisis ($why): se enlaza sin análisis")
+            noAnalysis = true
+        }
+        bindAll()
+    }
+
+    /** «Reintentar»: vuelve a enlazar la cámara (conserva los planes B ya aplicados). Hilo principal. */
+    fun retry() {
+        if (released) return
+        _error.value = null
+        watchdog.reiniciar()
+        if (provider != null) bindAll()
+    }
+
+    private fun publishDiag() {
+        _diag.value = buildString {
+            append(_captureInfo.value?.details ?: "Cámara sin enlazar")
+            append(" · vista previa: ")
+            append(if (_streaming.value) "con imagen" else when (watchdog.estado) {
+                PreviewWatchdog.Estado.RENDIDO -> "sin imagen"
+                else -> "esperando imagen"
+            })
+            if (watchdog.planesB > 0) append(" · planes B: ${watchdog.planesB}")
+            if (extensionHangs) append(" · extensiones desactivadas")
+            if (noAnalysis) append(" · sin análisis")
+        }
     }
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
@@ -688,7 +784,10 @@ internal class CameraEngine(
             while (isActive) {
                 delay(if (lowEnd) 450L else 300L)
                 if (released) break
-                if (liveSource != LiveSource.PREVIEW || !detectionEnabled || !_ready.value || previewBusy) continue
+                // Sin detección, solo fotómetro (Foto GPS con extensión sin análisis): brillo cada ~2 vueltas.
+                val meterOnly = !detectionEnabled && lightMeter
+                if (liveSource != LiveSource.PREVIEW || !(detectionEnabled || meterOnly) || !_ready.value || previewBusy) continue
+                if (meterOnly && n++ % 2 != 0) continue
                 val pv = previewViewRef ?: continue
                 val full: Bitmap = try {
                     pv.bitmap
@@ -712,6 +811,8 @@ internal class CameraEngine(
                                 val det = detector.detect(small)
                                 _detection.value = det?.let { LiveDetection(it.quad, it.confidence, it.frameWidth, it.frameHeight, now) }
                                 if (doQuality) publishQuality(QualityAnalyzer.analyze(small))
+                            } else if (!released && lightMeter) {
+                                publishQuality(QualityAnalyzer.analyze(small))
                             }
                         } catch (t: Throwable) {
                             Log.w(TAG, "Fallo en la detección desde la vista previa", t)
@@ -823,9 +924,16 @@ internal class CameraEngine(
      * Con extensión o en modo calidad máxima, si la cámara no entrega la foto en [QUALITY_CAPTURE_TIMEOUT_MS] (HAL
      * defectuoso), se vuelve a enlazar sin extensión / en MINIMIZE_LATENCY (misma resolución y JPEG 100) y se repite.
      */
-    suspend fun capture(file: File, previewView: PreviewView?): File {
+    suspend fun capture(file: File, previewView: PreviewView?): File = capture(file, previewView, null)
+
+    /**
+     * Igual que [capture]; [onStarted] se llama (hilo principal) cuando el sensor ya expuso la foto
+     * (`onCaptureStarted`): a partir de ahí se puede mover el teléfono o preparar el siguiente disparo mientras el
+     * JPEG se procesa y se escribe.
+     */
+    suspend fun capture(file: File, previewView: PreviewView?, onStarted: (() -> Unit)?): File {
         val since = lens.markCaptureStart()
-        val f = captureRaw(file, previewView)
+        val f = captureRaw(file, previewView, onStarted)
         lastLens = lensFor(since)
         return f
     }
@@ -838,11 +946,11 @@ internal class CameraEngine(
         lens.sensorLens(Camera2CameraInfo.from(info), since, zoom, activeExtension != null)
     }.getOrNull()
 
-    private suspend fun captureRaw(file: File, previewView: PreviewView?): File {
+    private suspend fun captureRaw(file: File, previewView: PreviewView?, onStarted: (() -> Unit)? = null): File {
         val ic = imageCapture ?: throw IllegalStateException("La cámara aún no está lista")
         val guarded = activeExtension != null || ic.captureMode == ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
-        if (!guarded) return takePicture(ic, file, previewView)
-        kotlinx.coroutines.withTimeoutOrNull(QUALITY_CAPTURE_TIMEOUT_MS) { takePicture(ic, file, previewView) }?.let { return it }
+        if (!guarded) return takePicture(ic, file, previewView, onStarted)
+        kotlinx.coroutines.withTimeoutOrNull(QUALITY_CAPTURE_TIMEOUT_MS) { takePicture(ic, file, previewView, onStarted) }?.let { return it }
         val withExtension = activeExtension != null
         val key = if (withExtension) {
             Log.w(TAG, "La cámara no entregó la foto con la extensión ${activeExtension?.let { extName(it) }}: se vuelve a CameraX normal")
@@ -863,7 +971,7 @@ internal class CameraEngine(
         val retry = File(file.parentFile, "retry_" + file.name)
         // También con límite: si la cámara sigue sin responder, se informa en vez de dejar el obturador colgado.
         // (más margen: en equipos muy lentos la primera foto tras reenlazar tarda en llegar).
-        kotlinx.coroutines.withTimeoutOrNull(RETRY_CAPTURE_TIMEOUT_MS) { takePicture(fallback, retry, previewView) }
+        kotlinx.coroutines.withTimeoutOrNull(RETRY_CAPTURE_TIMEOUT_MS) { takePicture(fallback, retry, previewView, onStarted) }
             ?: run {
                 retry.delete()
                 throw IllegalStateException("La cámara no respondió")
@@ -905,10 +1013,14 @@ internal class CameraEngine(
      */
     @Volatile var captureRotation: Int? = null
 
-    private suspend fun takePicture(ic: ImageCapture, file: File, previewView: PreviewView?): File = suspendCancellableCoroutine { cont ->
+    private suspend fun takePicture(ic: ImageCapture, file: File, previewView: PreviewView?, onStarted: (() -> Unit)? = null): File = suspendCancellableCoroutine { cont ->
         (captureRotation ?: previewView?.display?.rotation)?.let { ic.targetRotation = it }
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
         ic.takePicture(options, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
+            override fun onCaptureStarted() {
+                if (cont.isActive) runCatching { onStarted?.invoke() }
+            }
+
             override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                 if (cont.isActive) cont.resume(file)
             }
@@ -962,6 +1074,8 @@ internal class CameraEngine(
         scope.cancel()
         try {
             zoomLive?.removeObserver(zoomObserver)
+            streamLive?.removeObserver(streamObserver)
+            cameraStateLive?.removeObserver(cameraStateObserver)
             analysis?.clearAnalyzer()
             provider?.let { unbindOwn(it) }
         } catch (_: Throwable) {
@@ -1066,5 +1180,75 @@ internal class CameraEngine(
         const val KEY_QUALITY_HANG_COUNT = "quality_hang_count"
         const val KEY_EXT_HANG_COUNT = "extension_hang_count"
         const val LEGACY_KEY_QUALITY_HANGS = "quality_mode_hangs"
+    }
+}
+
+/**
+ * Vigilante de la vista previa (máquina de estados pura, sin Android: probada en la JVM). `bindToLifecycle()` puede
+ * volver sin error y la cámara NO emitir nunca imagen (combinaciones de extensión del fabricante + vista previa +
+ * captura a resolución máxima + análisis que el HAL rechaza de forma asíncrona, o una sesión que no se recupera tras
+ * prestar la cámara a otra app). Tras cada enlace se espera el primer cuadro ([emitiendo]); si no llega en
+ * [timeoutMs] de tiempo ACTIVO (pantalla visible: el tiempo en segundo plano no cuenta) o la cámara informa de un
+ * error grave, se decide [Decision.PLAN_B] (volver a enlazar con una configuración más sencilla) o, si ya no quedan,
+ * [Decision.RENDIRSE] (mostrar el error con «Reintentar» / «Usar la cámara del teléfono»).
+ */
+internal class PreviewWatchdog(private val timeoutMs: Long) {
+    enum class Estado { INACTIVO, ESPERANDO, EMITIENDO, RENDIDO }
+    enum class Decision { NADA, PLAN_B, RENDIRSE }
+
+    var estado: Estado = Estado.INACTIVO
+        private set
+    /** Tiempo activo acumulado esperando el primer cuadro (ms). */
+    var esperaMs: Long = 0L
+        private set
+    private var ultimoTick: Long? = null
+    private var quedaPlanB = false
+    /** Cuántas veces se recurrió al plan B en esta sesión (diagnóstico). */
+    var planesB: Int = 0
+        private set
+
+    /** Se acaba de enlazar la cámara: empieza la espera. [hayPlanB] = queda una configuración más sencilla. */
+    fun enlazado(hayPlanB: Boolean) {
+        estado = Estado.ESPERANDO; esperaMs = 0L; ultimoTick = null; quedaPlanB = hayPlanB
+    }
+
+    /** Llegó imagen. */
+    fun emitiendo() {
+        if (estado != Estado.INACTIVO) { estado = Estado.EMITIENDO; esperaMs = 0L }
+    }
+
+    /** La imagen se detuvo (pantalla en segundo plano, otra app usa la cámara…): al volver se espera otra vez. */
+    fun detenida() {
+        if (estado == Estado.EMITIENDO) { estado = Estado.ESPERANDO; esperaMs = 0L; ultimoTick = null }
+    }
+
+    /** La cámara está ocupada por otra app (error recuperable): se reinicia la cuenta, sin plan B. */
+    fun ocupada() {
+        if (estado == Estado.ESPERANDO) { esperaMs = 0L; ultimoTick = null }
+    }
+
+    /** Error grave de la cámara (configuración rechazada, fallo fatal). */
+    fun errorGrave(): Decision = when (estado) {
+        Estado.ESPERANDO, Estado.EMITIENDO -> decidir()
+        else -> Decision.NADA
+    }
+
+    /** Paso del reloj ([ahoraMs] monotónico). [activo] = la pantalla está visible (STARTED o más). */
+    fun tick(ahoraMs: Long, activo: Boolean): Decision {
+        val prev = ultimoTick
+        ultimoTick = ahoraMs
+        if (estado != Estado.ESPERANDO) return Decision.NADA
+        if (!activo) { esperaMs = 0L; return Decision.NADA }
+        if (prev != null) esperaMs += (ahoraMs - prev).coerceIn(0L, 2_000L)
+        return if (esperaMs >= timeoutMs) decidir() else Decision.NADA
+    }
+
+    /** «Reintentar»: vuelve a esperar desde cero. */
+    fun reiniciar() { estado = Estado.INACTIVO; esperaMs = 0L; ultimoTick = null }
+
+    private fun decidir(): Decision = if (quedaPlanB) {
+        planesB++; estado = Estado.INACTIVO; Decision.PLAN_B
+    } else {
+        estado = Estado.RENDIDO; Decision.RENDIRSE
     }
 }

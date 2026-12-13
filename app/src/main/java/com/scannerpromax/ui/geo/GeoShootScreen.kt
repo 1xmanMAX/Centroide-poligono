@@ -127,13 +127,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val fixJson = Json { ignoreUnknownKeys = true }
 
 /** Colores fijos de los botones Normal/Problema (sobre la cámara y en las listas, con texto de contraste ≥ 4,5:1). */
 internal val NormalGreen = Color(0xFF137333)
@@ -175,13 +175,14 @@ internal suspend fun fixAtShot(tracker: GeoLocationTracker, atShot: GeoFix?, wai
 /**
  * Cámara de «Foto GPS» (flujo rápido): se dispara YA y los datos se ponen DESPUÉS, una vez por lote.
  *
- * Cámara de la app (CameraX con la extensión del fabricante: AUTO, si no HDR; NOCHE con poca luz) con botones
- * propios encima: GPS en vivo (ya «caliente» si se viene de la carpeta del proyecto), proyecto (tocar el nombre =
- * cambiarlo), formato de salida (horizontal 4:3 / 16:9 / original), «Todo normal» / «Hay un problema», tira del lote
- * con «Deshacer», disparador (también con los botones de volumen) y «Siguiente». La pantalla queda fija en vertical y
- * los controles giran con el teléfono: las fotos en horizontal salen derechas y con el sello bien orientado. Cada
- * foto se registra al instante («Sin datos») y su recorte, sello y metadatos se preparan en segundo plano.
- * Con «Usar la cámara del teléfono» (ajustes de Foto GPS) se abre la app de cámara del sistema una vez por foto.
+ * Cámara de la app (CameraX con la extensión del fabricante: AUTO, si no HDR; NOCHE automática con poca luz) con
+ * controles mínimos encima: ✕, flash, GPS en vivo, zoom, miniatura de la última foto (revisar/deshacer), disparador
+ * (también con los botones de volumen), cámara del teléfono y «Siguiente (n)». Al abrir se ve unos segundos a qué
+ * obra van las fotos (tocar = cambiarla). La ventana queda fija y los controles giran con el teléfono: las fotos en
+ * horizontal salen derechas y con el sello bien orientado. Cada foto se registra AL INSTANTE («Sin datos», sin esperar
+ * al GPS: la posición se le pone en cuanto llega) y su recorte, sello y metadatos se preparan en segundo plano.
+ * Con «Usar la cámara del teléfono» (Ajustes de Foto GPS) se abre la app de cámara del sistema una vez por foto.
+ * Permisos: primero la cámara y, después, la ubicación (nunca a la vez: Android descarta la segunda petición).
  */
 @Composable
 internal fun GeoShootScreen(
@@ -204,67 +205,96 @@ internal fun GeoShootScreen(
     val scope = rememberCoroutineScope()
     // ubicación compartida: si se viene de la carpeta del proyecto ya está buscando (o tiene) posición
     val tracker = rememberGeoTracker()
-    val live by tracker.state.collectAsState()
+    // sin el rumbo: la brújula cambia muchas veces por segundo y no debe recomponer toda la cámara
+    val liveFlow = remember(tracker) { tracker.state.map { it.copy(headingDeg = null) }.distinctUntilChanged() }
+    val live by liveFlow.collectAsState(tracker.state.value.copy(headingDeg = null))
 
-    // ---------------------------------------------------------------- permiso de ubicación (explicación UNA vez)
+    // ---------------------------------------------------------------- permisos (en orden: cámara → ubicación)
     var hasPerm by remember { mutableStateOf(tracker.hasPermission()) }
+    var camPerm by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    var camAsked by rememberSaveable { mutableStateOf(false) }
+    // Solo la primera vez (explicación obligatoria); después, sin permiso, el punto del GPS dice «Sin GPS» (tocar = permitir)
+    var showDisclosure by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        hasPerm = r.values.any { it }
-        tracker.restart()
+        if (Manifest.permission.CAMERA in r) {
+            camPerm = r[Manifest.permission.CAMERA] == true
+            if (!camPerm) toast(ctx, "Sin permiso de cámara")
+        }
+        val loc = r.filterKeys { it != Manifest.permission.CAMERA }
+        if (loc.isNotEmpty()) { hasPerm = loc.values.any { it }; tracker.restart() }
+        // tras la cámara, la explicación de la ubicación (la primera vez)
+        if (!store.settings.value.disclosureAccepted && !tracker.hasPermission()) showDisclosure = true
     }
     fun requestLocation() {
         if (!tracker.hasPermission()) permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
-    // Solo la primera vez (explicación obligatoria); después, sin permiso, la línea del GPS dice «tocar para permitir»
-    var showDisclosure by remember { mutableStateOf(!settings.disclosureAccepted) }
-    LaunchedEffect(Unit) { if (settings.disclosureAccepted && !hasPerm) requestLocation() }
+    fun requestCamera() = permLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+    val useNativeSetting = settings.camaraTelefono
+    LaunchedEffect(Unit) {
+        // UNA sola petición con todo lo que falte (la de la cámara solo con la cámara de la app)
+        val wanted = buildList {
+            if (!camPerm && !useNativeSetting && !camAsked) add(Manifest.permission.CAMERA)
+            if (store.settings.value.disclosureAccepted && !hasPerm) { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION) }
+        }
+        camAsked = true
+        if (wanted.isNotEmpty()) permLauncher.launch(wanted.toTypedArray())
+        else if (!store.settings.value.disclosureAccepted && !hasPerm) showDisclosure = true
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val now = tracker.hasPermission()
-        if (now != hasPerm || !live.providersEnabled) { hasPerm = now; tracker.restart() }
+        camPerm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (now != hasPerm || !tracker.state.value.providersEnabled) { hasPerm = now; tracker.restart() }
     }
     LaunchedEffect(Unit) {
         store.markUsed(pid)
-        // re-estampar con mapa las fotos hechas sin conexión
-        if (online(ctx)) withContext(Dispatchers.IO) { runCatching { store.restampOffline() } }
+        store.recoverPending()
+        // re-estampar con mapa las fotos hechas sin conexión (en segundo plano, sin bloquear las nuevas)
+        if (online(ctx)) store.restampOfflineInBackground()
     }
 
     // ---------------------------------------------------------------- lote en curso
     var loteId by rememberSaveable { mutableStateOf(store.newLoteId()) }
     var loteUsado by rememberSaveable { mutableStateOf(false) }
-    var problema by rememberSaveable { mutableStateOf(initialIncident != null) }
-    /** Incidencia elegida con «Hay un problema»: null = NUEVA. */
-    var incSel by rememberSaveable { mutableStateOf(initialIncident) }
-    var fasePreset by rememberSaveable { mutableStateOf(initialPhase) }
+    // «Hay un problema» solo llega desde Incidencias («Tomar fotos de esta incidencia»); si no, se marca en el lote
+    val problema = initialIncident != null
+    val incSel = initialIncident
+    val fasePreset = initialPhase
     var pendingRegs by remember { mutableIntStateOf(0) }
-    val loteFotos = db.fotos.filter { it.loteId == loteId && it.sinDatos }.sortedBy { it.numero }
-    val abiertas = db.incidencias.filter { it.abierta || it.id == incSel }
+    val loteFotos = remember(db.fotos, loteId) { db.fotos.filter { it.loteId == loteId && it.sinDatos }.sortedBy { it.numero } }
+    val incidencia = remember(db.incidencias, incSel) { db.incidencias.firstOrNull { it.id == incSel } }
 
-    // Tras «Guardar y seguir tomando» las fotos del lote ya tienen datos: lote nuevo, otra vez «Todo normal».
+    // Tras «Guardar y seguir tomando» las fotos del lote ya tienen datos: lote nuevo.
     LaunchedEffect(loteUsado, loteFotos.isEmpty(), pendingRegs) {
         if (loteUsado && loteFotos.isEmpty() && pendingRegs == 0) {
             store.removeLote(pid, loteId)
             loteId = store.newLoteId(); loteUsado = false
-            problema = false; incSel = null; fasePreset = null
         }
     }
+    fun loteActual() = Lote(loteId, System.currentTimeMillis(), problema, incSel.takeIf { problema }, fasePreset.takeIf { problema })
     // El estado Normal/Problema se guarda con el lote (el formulario y la galería lo leen)
-    LaunchedEffect(loteId, problema, incSel, fasePreset, loteUsado) {
-        if (loteUsado) runCatching { store.upsertLote(pid, Lote(loteId, System.currentTimeMillis(), problema, incSel.takeIf { problema }, fasePreset.takeIf { problema })) }
-    }
+    LaunchedEffect(loteId, loteUsado) { if (loteUsado) runCatching { store.upsertLote(pid, loteActual()) } }
 
-    /** Registra la foto al instante (galería y lote) y lanza su recorte/sello/metadatos en segundo plano. */
+    /**
+     * Registra la foto AL INSTANTE (galería y lote) y lanza en segundo plano la espera de la posición (si no la había
+     * al disparar, hasta 5 s) y después su recorte, sello y metadatos. Nada de esto bloquea el disparador ni
+     * «Siguiente»: el formulario del lote espera a que terminen.
+     */
     fun register(shot: File, atShot: GeoFix?, heading: Float?, time: Long, fuente: FuenteFoto, waitFix: Boolean) {
         pendingRegs++
         val lote = loteId
         val gnss = tracker.state.value.gnssOffsetMs
         val copy = settings.copiarAGaleria
+        val esperar = waitFix && atShot == null
         store.launchBackground {
             runCatching {
-                val fix = if (waitFix) fixAtShot(tracker, atShot) else atShot
-                store.registerPhoto(pid, shot, CaptureContext(fix, heading, gnss, time, fuente = fuente, loteId = lote, sinDatos = true))
+                store.registerPhoto(pid, shot, CaptureContext(atShot, heading, gnss, time, fuente = fuente, loteId = lote, sinDatos = true, gpsPendiente = esperar))
             }.onSuccess { m ->
                 withContext(Dispatchers.Main) { if (lote == loteId) loteUsado = true; pendingRegs-- }
-                store.processInBackground(pid, m.id) { done ->
+                store.processInBackground(
+                    pid, m.id,
+                    fixPendiente = if (esperar) ({ fixAtShot(tracker, null) }) else null,
+                    gnssOffsetMs = gnss,
+                ) { done ->
                     if (copy && done != null) runCatching {
                         container.imageExporter.copyToGallery(store.stampedFile(done), "${p.nombre}_${done.codigo}.jpg", "image/jpeg", "Foto GPS")
                     }
@@ -278,50 +308,40 @@ internal fun GeoShootScreen(
     // ---------------------------------------------------------------- salir / siguiente / deshacer
     var review by remember { mutableStateOf<GeoPhotoMeta?>(null) }
     var cropping by remember { mutableStateOf<GeoPhotoMeta?>(null) }
-    var renaming by remember { mutableStateOf(false) }
     /** Salir SIN preguntar: las fotos del lote quedan «Sin datos» y la carpeta del proyecto recuerda completarlas. */
     fun leave() {
         val n = loteFotos.size + pendingRegs
         if (n > 0) {
-            scope.launch { runCatching { store.upsertLote(pid, Lote(loteId, System.currentTimeMillis(), problema, incSel.takeIf { problema }, fasePreset.takeIf { problema })) } }
+            val lote = loteActual()
+            store.launchBackground { runCatching { store.upsertLote(pid, lote) } }
             toast(ctx, if (n == 1) "1 foto guardada sin descripción (puedes completarla en la carpeta)" else "$n fotos guardadas sin descripción (puedes completarlas en la carpeta)")
         } else scope.launch { store.removeLote(pid, loteId) }
         onBack()
     }
+    var yendo by remember { mutableStateOf(false) }
     fun next() {
-        if (loteFotos.isEmpty()) return
+        if (loteFotos.isEmpty() || yendo) return
+        yendo = true
         scope.launch {
-            runCatching { store.upsertLote(pid, Lote(loteId, System.currentTimeMillis(), problema, incSel.takeIf { problema }, fasePreset.takeIf { problema })) }
+            runCatching { store.upsertLote(pid, loteActual()) }
             onNext(loteId)
+            yendo = false
         }
     }
-    fun undoLast() {
-        val last = loteFotos.lastOrNull() ?: return
-        scope.launch { store.deletePhoto(pid, last.id); toast(ctx, "${last.codigo} eliminada") }
-    }
     BackHandler { leave() }
-
-    val controls = ShootControlsState(
-        problema = problema, incidencia = incSel, abiertas = abiertas,
-        onProblema = { v -> problema = v; if (!v) { incSel = null; fasePreset = null } },
-        onIncidencia = { incSel = it; if (it == null) fasePreset = null },
-    )
-    val projectActions = ProjectActions(
-        onChange = onChangeProject, onEdit = onEditProject, onRename = { renaming = true },
-        onFormat = { f -> scope.launch { runCatching { store.setFormato(pid, f) } } },
-    )
 
     // cámara del teléfono (una foto difícil desde la cámara sencilla, o siempre con el ajuste): la foto entra al lote
     var nativeDone by remember { mutableIntStateOf(0) }
     val nativa = rememberNativeCapture(
-        store, tracker,
+        store, tracker, pid,
         onShot = { file, fix, heading, time -> register(file, fix, heading, time, FuenteFoto.NATIVA, waitFix = false) },
         onDone = { nativeDone++ },
     )
-    val useNative = settings.camaraTelefono && nativa.disponible
+    val useNative = useNativeSetting && nativa.disponible
     if (useNative) {
+        val liveFull by tracker.state.collectAsState()
         NativeCameraLoop(
-            container, p.nombre, live, hasPerm, loteFotos, processing, pendingRegs, nativa,
+            container, p.nombre, liveFull, hasPerm, loteFotos, processing, pendingRegs, nativa,
             autoStart = !showDisclosure && hasPerm,
             relaunch = if (settings.rafaga) nativeDone else 0,
             onPermission = { requestLocation() },
@@ -331,13 +351,16 @@ internal fun GeoShootScreen(
     } else {
         ForcedDarkTheme {
             InAppGeoCamera(
-                container, p, db, live, hasPerm, loteFotos, processing, pendingRegs, controls, projectActions, nativa,
+                container, p, db, live, tracker, hasPerm, camPerm, loteFotos, processing, pendingRegs, nativa,
+                incidencia = incidencia.takeIf { problema },
                 showStamp = settings.selloEnCamara, forceNight = settings.nocheForzada,
-                onShot = { file, time ->
-                    register(file, tracker.fixForCapture(false), tracker.state.value.headingDeg, time, FuenteFoto.INTERNA, waitFix = hasPerm && live.providersEnabled)
+                onShot = { file, time, fixAlPulsar ->
+                    val fix = fixAlPulsar ?: tracker.fixForCapture(false)
+                    register(file, fix, tracker.state.value.headingDeg, time, FuenteFoto.INTERNA, waitFix = hasPerm && tracker.state.value.providersEnabled)
                 },
-                onPermission = { if (!hasPerm) requestLocation() },
-                onReview = { review = it }, onNext = ::next, onClose = ::leave,
+                onPermission = { if (!hasPerm) { if (store.settings.value.disclosureAccepted) requestLocation() else showDisclosure = true } },
+                onCameraPermission = { requestCamera() },
+                onReview = { review = it }, onNext = ::next, onClose = ::leave, onChangeProject = onChangeProject,
             )
         }
     }
@@ -353,11 +376,6 @@ internal fun GeoShootScreen(
         )
     }
     cropping?.let { m -> CropDialog(store, m, onDismiss = { cropping = null }) }
-    if (renaming) RenameDialog(
-        initial = p.nombre, title = "Nombre del proyecto", label = "Nombre de la obra",
-        onDismiss = { renaming = false },
-        onConfirm = { name -> renaming = false; scope.launch { store.updateProject(pid) { it.copy(nombre = name.trim().ifEmpty { it.nombre }) } } },
-    )
     if (showDisclosure) LocationDisclosureDialog(
         hasPerm = hasPerm,
         onDismiss = { showDisclosure = false; store.updateSettings { it.copy(disclosureAccepted = true) } },
@@ -368,14 +386,6 @@ internal fun GeoShootScreen(
         },
     )
 }
-
-/** Acciones sobre el proyecto desde la cámara (tocar el nombre) y el formato de salida. */
-internal class ProjectActions(
-    val onChange: () -> Unit,
-    val onEdit: () -> Unit,
-    val onRename: () -> Unit,
-    val onFormat: (FormatoFoto) -> Unit,
-)
 
 /** Estado y acciones de los botones «Todo normal» / «Hay un problema» (comunes a las dos cámaras). */
 internal class ShootControlsState(
@@ -475,7 +485,7 @@ internal fun BatchStrip(store: GeoPhotoStore, fotos: List<GeoPhotoMeta>, process
                 FileImage(thumbFile(store, m), Modifier.fillMaxSize(), maxPx = 200)
                 if (m.id in processing) CircularProgressIndicator(Modifier.size(16.dp).align(Alignment.TopEnd).padding(2.dp), color = Color.White, strokeWidth = 2.dp)
                 if (m.fix == null) Text(
-                    "sin GPS", color = Color.White, fontSize = 9.sp,
+                    if (m.gpsPendiente) "GPS…" else "sin GPS", color = Color.White, fontSize = 9.sp,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.6f)).padding(1.dp),
                 )
             }
@@ -503,34 +513,6 @@ private fun PhotoReviewDialog(store: GeoPhotoStore, m: GeoPhotoMeta, processing:
     confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
     dismissButton = { TextButton(onClick = onDelete) { Text("Deshacer (eliminar)", color = MaterialTheme.ui.red) } },
 )
-
-/** Línea de estado del GPS (para la cámara): punto de color + precisión + UTM, o lo que falta. */
-@Composable
-private fun GpsLine(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit, modifier: Modifier = Modifier) {
-    val ctx = LocalContext.current
-    val f = s.fix
-    val (dot, text) = when {
-        !hasPerm -> Color(0xFFFF453A) to "Sin permiso de ubicación (tocar)"
-        !s.providersEnabled -> Color(0xFFFF453A) to "Ubicación desactivada (tocar)"
-        f == null -> Color(0xFFFFD60A) to ("Buscando GPS… " + (s.satellitesVisible?.let { "${s.satellitesUsed ?: 0}/$it sat." } ?: ""))
-        else -> {
-            val acc = f.accuracyM
-            (when { acc == null -> Color.LightGray; acc <= 10 -> Color(0xFF30D158); acc <= 30 -> Color(0xFFFFD60A); else -> Color(0xFFFF453A) }) to
-                ("±${acc?.roundToInt() ?: "?"} m · " + f.utm.stampLine())
-        }
-    }
-    Row(
-        modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f))
-            .clickable {
-                if (!hasPerm) onPermission() else if (!s.providersEnabled) runCatching { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-            }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(9.dp).background(dot, CircleShape))
-        Text("  $text", style = OverlayText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
 
 @Composable
 private fun OverlayChip(text: String, active: Boolean = false, onClick: (() -> Unit)? = null) {
@@ -570,13 +552,15 @@ internal fun finalFrame(box: IntSize, capture: Pair<Int, Int>?, rotation: Int, f
 }
 
 /**
- * Cámara integrada (CameraX), SENCILLA como la del teléfono: arriba ✕, el nombre del proyecto (tocar = cambiarlo) y el
- * flash (icono que cicla automático/encendido/apagado); un punto de GPS con «±4 m»; la vista previa a pantalla
- * completa con un marco guía sutil del recorte 4:3 al sostenerlo en vertical; los chips de zoom; abajo la miniatura
- * de la última foto con el contador (tocar = revisar o deshacer), el botón «Cámara del teléfono», el disparador y
- * «Siguiente (n)» (solo con fotos). Siempre calidad máxima y la extensión AUTO del fabricante; NOCHE sola con poca
- * luz (o siempre con «Forzar el modo noche» en Ajustes). Pantalla fija en vertical: el giro del teléfono va a la foto
- * (targetRotation → EXIF) y gira los controles. «Hay un problema» se marca después, en los datos del lote.
+ * Cámara integrada (CameraX), SENCILLA como la del teléfono: arriba ✕ y el flash (icono que cicla
+ * automático/encendido/apagado) y, si la cámara lo ofrece, la luna del modo noche; un punto de GPS con «±4 m» (tocar =
+ * detalles o permiso); la vista previa a pantalla completa con un marco guía sutil del recorte; los chips de zoom;
+ * abajo la miniatura de la última foto con el contador (tocar = revisar o deshacer), el botón «Cámara del teléfono»,
+ * el disparador y «Siguiente (n)» (solo con fotos). Mientras la vista previa no da imagen se ve «Abriendo cámara…»;
+ * si no llega (ver [PreviewWatchdog]), «Reintentar» / «Usar la cámara del teléfono». Siempre calidad máxima y la
+ * extensión AUTO del fabricante; NOCHE sola con poca luz sostenida ([NocheAuto]) y se quita al volver la luz.
+ * La ventana queda fija: el giro del teléfono va a la foto (targetRotation → EXIF) y gira los controles
+ * ([uiRotation]: también en tabletas y con Android 16, que puede ignorar el bloqueo).
  */
 @Composable
 private fun InAppGeoCamera(
@@ -584,20 +568,23 @@ private fun InAppGeoCamera(
     project: Proyecto,
     projectDb: ProyectoDb,
     live: GeoLiveState,
+    tracker: GeoLocationTracker,
     hasPerm: Boolean,
+    camPerm: Boolean,
     fotos: List<GeoPhotoMeta>,
     processing: Set<String>,
     pending: Int,
-    controls: ShootControlsState,
-    actions: ProjectActions,
     nativa: NativeCapture,
+    incidencia: Incidencia?,
     showStamp: Boolean,
     forceNight: Boolean,
-    onShot: (File, Long) -> Unit,
+    onShot: (File, Long, GeoFix?) -> Unit,
     onPermission: () -> Unit,
+    onCameraPermission: () -> Unit,
     onReview: (GeoPhotoMeta) -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
+    onChangeProject: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -607,57 +594,75 @@ private fun InAppGeoCamera(
     val store = container.geoPhotos
     LockPortrait()
     val engine = remember { CameraEngine(ctx.applicationContext, container.pageProcessor.detector, container.deviceTier) }
-    val rotation = rememberDeviceRotation { r -> engine.captureRotation = CropMath.surfaceRotation(r) }
+    val deviceRot = rememberDeviceRotation { r -> engine.captureRotation = CropMath.surfaceRotation(r) }
+    val displayRot = rememberDisplayRotation()
+    // giro de los controles respecto a la pantalla (la foto usa el del teléfono)
+    val rotation = uiRotation(deviceRot, displayRot)
     val preview = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
-    var capturing by remember { mutableStateOf(false) }
-    var camPerm by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        camPerm = ok
-        if (!ok) toast(ctx, "Sin permiso de cámara")
-    }
-    LaunchedEffect(Unit) { if (!camPerm) camLauncher.launch(Manifest.permission.CAMERA) }
+    /** Disparo pedido y aún sin exponer (el sensor no ha tomado la foto: no se puede volver a disparar). */
+    var starting by remember { mutableStateOf(false) }
+    /** Fotos expuestas cuyo JPEG aún se está escribiendo (se puede seguir disparando, hasta 2 a la vez). */
+    var inFlight by remember { mutableIntStateOf(0) }
     val zoom by engine.zoom.collectAsState()
     val hasFlash by engine.hasFlash.collectAsState()
     val info by engine.captureInfo.collectAsState()
     val error by engine.error.collectAsState()
+    val streaming by engine.previewStreaming.collectAsState()
+    val diag by engine.diagnostico.collectAsState()
     val tooDark by engine.tooDark.collectAsState()
     val nightAvailable by engine.nightAvailable.collectAsState()
     var flash by rememberSaveable { mutableStateOf(FlashSetting.AUTO) }
-    var night by rememberSaveable { mutableStateOf(false) }
+    var night by remember { mutableStateOf(false) }
+    /** Luna tocada a mano: manda sobre el automático en esta sesión (null = automático). */
+    var nocheManual by remember { mutableStateOf<Boolean?>(null) }
     var focusAt by remember { mutableStateOf<Offset?>(null) }
     val shutterFlash = remember { Animatable(0f) }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    var gpsInfo by remember { mutableStateOf(false) }
 
     if (camPerm) DisposableEffect(engine) {
         engine.detectionEnabled = false
         engine.lightMeter = true
-        engine.captureRotation = CropMath.surfaceRotation(rotation)
+        engine.captureRotation = CropMath.surfaceRotation(deviceRot)
         engine.bind(owner, preview, flash)
         onDispose { engine.release() }
     }
-    // Modo noche automático: con poca luz ~2 s seguidos (si el fabricante lo ofrece); o siempre si se forzó en Ajustes
-    LaunchedEffect(tooDark, nightAvailable, forceNight) {
-        if (!nightAvailable) return@LaunchedEffect
-        if (forceNight) { if (!night) { night = true; engine.setNightMode(true) }; return@LaunchedEffect }
-        if (tooDark && !night) {
-            delay(2_000)
-            if (!capturing) { night = true; engine.setNightMode(true) }
+    // Modo noche automático (ver NocheAuto): entra con poca luz sostenida y sale cuando vuelve la luz
+    val streamingNow by rememberUpdatedState(streaming)
+    val tooDarkNow by rememberUpdatedState(tooDark)
+    LaunchedEffect(engine, nightAvailable, forceNight, nocheManual) {
+        val auto = NocheAuto()
+        var emitiendoDesde: Long? = null
+        while (true) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            emitiendoDesde = if (streamingNow) (emitiendoDesde ?: now) else null
+            val want = nocheManual?.takeIf { nightAvailable }
+                ?: auto.paso(now, tooDarkNow, emitiendoDesde, forceNight, nightAvailable)
+            if (want != night && (starting.not() && inFlight == 0)) { night = want; engine.setNightMode(want) }
+            delay(500)
         }
     }
     LaunchedEffect(focusAt) { if (focusAt != null) { delay(1_200); focusAt = null } }
+    // a qué obra van las fotos: unos segundos al abrir (tocar = cambiarla)
+    var verObra by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(3_500); verObra = false }
 
     fun shoot() {
-        if (capturing || !camPerm) return
-        capturing = true
+        if (starting || inFlight >= 2 || !camPerm || !streaming) return
+        starting = true
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         val t = System.currentTimeMillis()
+        // posición del instante de pulsar (no la de cuando termina de escribirse el JPEG)
+        val fixAlPulsar = tracker.fixForCapture(false)
         scope.launch { shutterFlash.snapTo(0.7f); shutterFlash.animateTo(0f, tween(220)) }
         scope.launch {
-            val f = store.newShotFile()
-            runCatching { engine.capture(f, preview) }
-                .onSuccess { onShot(f, t) }
+            val f = store.newShotFile(project.id)
+            var expuesta = false
+            runCatching {
+                engine.capture(f, preview) { if (!expuesta) { expuesta = true; starting = false; inFlight++ } }
+            }.onSuccess { onShot(f, t, fixAlPulsar) }
                 .onFailure { f.delete(); toast(ctx, "No se pudo hacer la foto: ${it.message}") }
-            capturing = false
+            if (expuesta) inFlight-- else starting = false
         }
     }
     // botones de volumen = disparador
@@ -668,6 +673,7 @@ private fun InAppGeoCamera(
     }
 
     val frame = finalFrame(box, info?.let { it.width to it.height }, rotation, project.formato)
+    val busyShutter = starting || inFlight >= 2
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (camPerm) AndroidView(
@@ -683,17 +689,24 @@ private fun InAppGeoCamera(
         ) else Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("La cámara necesita permiso.", style = OverlayText)
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { camLauncher.launch(Manifest.permission.CAMERA) }) { Text("Permitir cámara") }
+            Button(onClick = onCameraPermission) { Text("Permitir cámara") }
+            if (nativa.disponible) TextButton(onClick = nativa.abrir) { Text("Usar la cámara del teléfono", color = Color.White) }
         }
-        // marco guía sutil del recorte (solo líneas; lo de fuera, apenas oscurecido)
-        if (camPerm) frame.crop?.let { c -> CropGuide(frame.photo, c) }
+        // marco guía sutil del recorte (solo con imagen: sin ella, un marco sobre negro confunde)
+        if (camPerm && streaming) frame.crop?.let { c -> CropGuide(frame.photo, c) }
         focusAt?.let { o ->
             val r = with(density) { 36.dp.toPx() }
             Box(Modifier.offset { IntOffset((o.x - r).roundToInt(), (o.y - r).roundToInt()) }.size(72.dp).border(2.dp, Color(0xFFFFD60A), CircleShape))
         }
         // vista previa del sello: solo si se activó en Ajustes › Foto GPS
-        if (camPerm && showStamp) StampPreviewOverlay(store, project, projectDb, live, preview, frame.region, rotation)
+        if (camPerm && streaming && showStamp) StampPreviewOverlay(store, project, projectDb, live, preview, frame.region, rotation)
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = shutterFlash.value }.background(Color.White))
+        // abriendo / sin imagen
+        if (camPerm && !streaming) CameraStatusOverlay(
+            error = error, diag = diag, nativaDisponible = nativa.disponible,
+            onRetry = { engine.retry() }, onNative = nativa.abrir,
+            modifier = Modifier.align(Alignment.Center),
+        )
 
         // ---------------------------------------------------------------- controles (giran con el teléfono)
         RotatingLayer(rotation) { landscape ->
@@ -702,6 +715,9 @@ private fun InAppGeoCamera(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RoundIcon("✕", "Cerrar", onClick = onClose)
                         Spacer(Modifier.weight(1f, fill = !landscape))
+                        if (nightAvailable) RoundIcon("☾", if (night) "Quitar el modo noche" else "Modo noche", active = night) {
+                            nocheManual = !night
+                        }
                         if (hasFlash) RoundIcon(
                             when (flash) { FlashSetting.OFF -> "⚡̸"; FlashSetting.AUTO -> "⚡A"; else -> "⚡" },
                             flash.label, active = flash == FlashSetting.ON,
@@ -710,13 +726,11 @@ private fun InAppGeoCamera(
                             engine.setFlash(flash)
                         }
                     }
-                    GpsDot(live, hasPerm, onPermission)
-                    error?.let { e ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(e, style = OverlayText, modifier = Modifier.weight(1f))
-                            if (nativa.disponible) OverlayChip("Usar la cámara del teléfono", onClick = nativa.abrir)
-                        }
+                    GpsDot(live, hasPerm, onPermission, onInfo = { gpsInfo = true })
+                    androidx.compose.animation.AnimatedVisibility(verObra) {
+                        OverlayChip("Obra: ${project.nombre} · cambiar", onClick = onChangeProject)
                     }
+                    if (incidencia != null) OverlayChip("Fotos de ${incidencia.codigo} ${incidencia.tipo.label}", active = true)
                 }
             }
             val zoomRow: @Composable () -> Unit = {
@@ -726,19 +740,19 @@ private fun InAppGeoCamera(
                     }
                 }
             }
-            val n = fotos.size + pending
+            val n = fotos.size + pending + inFlight
             val shutter: @Composable () -> Unit = {
                 Box(
                     Modifier.size(78.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp).clip(CircleShape)
-                        .background(if (capturing) Color.White.copy(alpha = 0.5f) else if (controls.problema) ProblemOrange else Color.White)
-                        .clickable(enabled = !capturing && camPerm, role = Role.Button, onClickLabel = "Tomar foto") { shoot() },
+                        .background(if (busyShutter || !streaming) Color.White.copy(alpha = 0.5f) else if (incidencia != null) ProblemOrange else Color.White)
+                        .clickable(enabled = !busyShutter && camPerm && streaming, role = Role.Button, onClickLabel = "Tomar foto") { shoot() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (capturing || nativa.ocupado) CircularProgressIndicator(Modifier.size(28.dp), color = Color.Black, strokeWidth = 3.dp)
+                    if (starting || nativa.ocupado) CircularProgressIndicator(Modifier.size(28.dp), color = Color.Black, strokeWidth = 3.dp)
                 }
             }
             val nextButton: @Composable () -> Unit = {
-                if (CamaraUi.mostrarSiguiente(n)) Button(onClick = onNext, enabled = fotos.isNotEmpty() && pending == 0 && !capturing) {
+                if (CamaraUi.mostrarSiguiente(n)) Button(onClick = onNext, enabled = fotos.isNotEmpty() && pending == 0 && inFlight == 0 && !starting) {
                     Text(CamaraUi.textoSiguiente(n), maxLines = 1)
                 }
             }
@@ -785,6 +799,42 @@ private fun InAppGeoCamera(
             }
         }
     }
+    if (gpsInfo) GpsInfoDialog(tracker, onDismiss = { gpsInfo = false })
+}
+
+/** «Abriendo cámara…» o, si la vista previa no da imagen, el aviso con «Reintentar» y «Usar la cámara del teléfono». */
+@Composable
+private fun CameraStatusOverlay(
+    error: String?, diag: String, nativaDisponible: Boolean,
+    onRetry: () -> Unit, onNative: () -> Unit, modifier: Modifier = Modifier,
+) {
+    Column(modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (error == null) {
+            CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
+            Text("Abriendo cámara…", style = OverlayText)
+        } else {
+            Text(error, style = OverlayText, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRetry) { Text("Reintentar") }
+                if (nativaDisponible) OutlinedButton(onClick = onNative) { Text("Cámara del teléfono", color = Color.White) }
+            }
+            if (diag.isNotBlank()) Text(diag, style = OverlayText, fontSize = 11.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Detalles del GPS (tocar el punto con posición): precisión, satélites, UTM, altitud, antigüedad y rumbo. */
+@Composable
+private fun GpsInfoDialog(tracker: GeoLocationTracker, onDismiss: () -> Unit) {
+    val s by tracker.state.collectAsState()
+    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); nowTick = System.currentTimeMillis() } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        title = { Text("Ubicación") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { GpsStatusBody(s, true, nowTick, onPermission = {}) } },
+    )
 }
 
 /** Botón redondo translúcido con un símbolo (sobre la imagen de la cámara). */
@@ -819,9 +869,9 @@ private fun LastShotThumb(store: GeoPhotoStore, m: GeoPhotoMeta?, n: Int, proces
     }
 }
 
-/** GPS mínimo: punto de color y «±4 m» (tocar = permiso o ajustes de ubicación). */
+/** GPS mínimo: punto de color y «±4 m» (tocar = permiso, ajustes de ubicación o detalles). */
 @Composable
-private fun GpsDot(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit) {
+private fun GpsDot(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit, onInfo: () -> Unit = {}) {
     val ctx = LocalContext.current
     val acc = s.fix?.accuracyM
     val nivel = CamaraUi.nivelGps(hasPerm, s.providersEnabled, acc, s.fix != null)
@@ -829,7 +879,7 @@ private fun GpsDot(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit) 
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.4f))
             .clickable(onClickLabel = "Estado del GPS") {
-                if (!hasPerm) onPermission() else if (!s.providersEnabled) runCatching { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                if (!hasPerm) onPermission() else if (!s.providersEnabled) runCatching { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } else onInfo()
             }
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -847,11 +897,12 @@ private fun GpsDot(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit) 
 @Composable
 internal fun RotatingLayer(rotation: Int, content: @Composable androidx.compose.foundation.layout.BoxScope.(landscape: Boolean) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val landscape = rotation % 180 == 90
-        val w = if (landscape) maxHeight else maxWidth
-        val h = if (landscape) maxWidth else maxHeight
+        val swap = rotation % 180 == 90
+        val w = if (swap) maxHeight else maxWidth
+        val h = if (swap) maxWidth else maxHeight
         Box(Modifier.align(Alignment.Center).requiredSize(w, h).graphicsLayer { rotationZ = -rotation.toFloat() }) {
-            content(landscape)
+            // maqueta apaisada si el rectángulo girado es más ancho que alto (también en tabletas de natural horizontal)
+            content(w > h)
         }
     }
 }
@@ -944,10 +995,16 @@ private fun NativeCameraLoop(
 
 @Composable
 private fun GpsStatusCard(s: GeoLiveState, hasPerm: Boolean, now: Long, onPermission: () -> Unit) {
+    SectionLabel("Ubicación")
+    Card { GpsStatusBody(s, hasPerm, now, onPermission) }
+}
+
+/** Contenido del estado del GPS (tarjeta de la cámara del teléfono y detalles del punto GPS). */
+@Composable
+internal fun GpsStatusBody(s: GeoLiveState, hasPerm: Boolean, now: Long, onPermission: () -> Unit) {
     val ctx = LocalContext.current
     val ui = MaterialTheme.ui
-    SectionLabel("Ubicación")
-    Card {
+    run {
         val f = s.fix
         when {
             !hasPerm -> {
@@ -975,6 +1032,8 @@ private fun GpsStatusCard(s: GeoLiveState, hasPerm: Boolean, now: Long, onPermis
                         (f.altitude?.let { " · Alt. ${it.roundToInt()} m" } ?: "") + " · ${f.provider}", fontWeight = FontWeight.SemiBold)
                 }
                 Text(f.utm.stampLine() + "  WGS84")
+                if (f.mock) Text("Ubicación SIMULADA (app de ubicación falsa): queda marcada en las fotos.", color = ui.red)
+                if ((acc ?: 0f) > GeoLocationTracker.BAJA_PRECISION_M) Text("Precisión baja: queda marcada en las fotos.", color = ui.orange)
             }
         }
         Text(

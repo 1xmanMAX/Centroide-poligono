@@ -1,5 +1,7 @@
 package com.scannerpromax.geo
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -33,24 +35,30 @@ class OsmTileCache(
     private val dir: File,
     userAgent: String,
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build(),
+        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build(),
 ) : TileSource {
     private val ua = userAgent
 
     /** Solo caché (sin red): para la vista previa sin gastar teselas. */
     var offlineOnly = false
 
+    /**
+     * Cortacircuitos: tras un fallo de red no se vuelve a intentar hasta este instante (ms). Con mala cobertura en la
+     * obra, cada foto ya no espera los tiempos de conexión: se estampa sin mapa y se re-estampa después.
+     */
+    @Volatile var sinRedHasta = 0L
+
     fun cached(t: Tile): File = File(dir, "${t.z}/${t.x}/${t.y}.png")
 
     override fun tile(t: Tile): Bitmap? {
         val f = cached(t)
         val fresh = f.isFile && System.currentTimeMillis() - f.lastModified() < MAX_AGE_MS
-        if (fresh || offlineOnly) return if (f.isFile) BitmapFactory.decodeFile(f.absolutePath) else null
+        if (fresh || offlineOnly || System.currentTimeMillis() < sinRedHasta) return if (f.isFile) BitmapFactory.decodeFile(f.absolutePath) else null
         val bytes = runCatching {
             val req = Request.Builder().url("https://tile.openstreetmap.org/${t.z}/${t.x}/${t.y}.png")
                 .header("User-Agent", ua).build()
             client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
-        }.getOrNull()
+        }.onFailure { sinRedHasta = System.currentTimeMillis() + RETRY_AFTER_MS }.getOrNull()
         if (bytes != null && bytes.isNotEmpty()) {
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             if (bmp != null) {
@@ -66,6 +74,7 @@ class OsmTileCache(
 
     companion object {
         const val MAX_AGE_MS = 30L * 24 * 3600 * 1000
+        const val RETRY_AFTER_MS = 60_000L
         const val ATTRIBUTION = "© OpenStreetMap"
     }
 }
@@ -82,6 +91,32 @@ object MapRenderer {
 
     data class Result(val bitmap: Bitmap, val state: MapState)
 
+    /** Tope total para obtener las teselas de un mapa (en paralelo): sin red, la foto no espera más que esto. */
+    const val FETCH_DEADLINE_MS = 4_000L
+
+    /**
+     * Teselas en PARALELO con un tope total de [FETCH_DEADLINE_MS]: las que no lleguen a tiempo cuentan como ausentes
+     * (mapa sin conexión, re-estampable); las descargas siguen y quedan en la caché para la próxima vez.
+     */
+    private fun fetchAll(placed: List<PlacedTile>, source: TileSource): List<Pair<PlacedTile, Bitmap?>> {
+        if (placed.size <= 1) return placed.map { it to runCatching { source.tile(it.tile) }.getOrNull() }
+        val pool = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val jobs = placed.map { pt -> pool.async { runCatching { source.tile(pt.tile) }.getOrNull() } }
+        val got = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(FETCH_DEADLINE_MS) { jobs.awaitAll() } }
+        // tiempo agotado: mapa «sin conexión» (las teselas que lleguen tarde quedan en la caché; sus bitmaps los libera el GC)
+        if (got == null) return placed.map { it to null }
+        return placed.zip(got)
+    }
+
+    /** ¿Se puede obtener (caché o red) la tesela central del mapa de esta posición? (sin decodificar ninguna foto). */
+    fun tilesAvailable(fix: GeoFix, source: TileSource, zoom: Int = 16): Boolean {
+        val z = zoom.coerceIn(3, 19)
+        val t = TileMath.tilesFor(fix.lat, fix.lon, z, 1, 1).firstOrNull() ?: return false
+        val b = runCatching { source.tile(t.tile) }.getOrNull() ?: return false
+        b.recycle()
+        return true
+    }
+
     fun render(
         fix: GeoFix,
         headingDeg: Float?,
@@ -95,7 +130,7 @@ object MapRenderer {
         val lw = LOGICAL_W
         val lh = max(64, (LOGICAL_W.toFloat() * outH / outW).toInt())
         val placed = TileMath.tilesFor(fix.lat, fix.lon, z, lw, lh)
-        val tiles = if (source == null) emptyList() else placed.map { it to runCatching { source.tile(it.tile) }.getOrNull() }
+        val tiles = if (source == null) emptyList() else fetchAll(placed, source)
         val ok = tiles.isNotEmpty() && tiles.all { it.second != null }
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)

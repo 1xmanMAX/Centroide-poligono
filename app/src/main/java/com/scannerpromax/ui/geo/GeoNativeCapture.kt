@@ -91,6 +91,7 @@ internal fun declaraPermisoCamara(ctx: Context): Boolean = runCatching {
 internal fun rememberNativeCapture(
     store: GeoPhotoStore,
     tracker: GeoLocationTracker,
+    pid: String?,
     onShot: (File, GeoFix?, Float?, Long) -> Unit,
     onDone: () -> Unit = {},
 ): NativeCapture {
@@ -139,7 +140,8 @@ internal fun rememberNativeCapture(
 
     fun launchNow() {
         val p = pkg ?: return
-        val file = store.newShotFile()
+        if (pendingPath != null) return // ya hay una abierta (doble toque)
+        val file = store.newNativeShotFile(pid)
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
         val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
             setPackage(p)

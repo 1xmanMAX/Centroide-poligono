@@ -60,6 +60,9 @@ class GeoLocationTracker(private val context: Context) {
     private var declination = 0f
     private var lastGps: Location? = null
     private var lastNet: Location? = null
+    /** Ventana, saltos, promedio quieto y ubicación simulada (ver [FiltroGps]). */
+    private val filtro = FiltroGps()
+    private var lastHeadingEmit = 0L
 
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -113,11 +116,35 @@ class GeoLocationTracker(private val context: Context) {
                 ((prev + d * 0.2f) % 360 + 360) % 360
             }
             smooth = next
-            _state.update { it.copy(headingDeg = next) }
+            // se publica solo con cambios de ≥ 2° o cada segundo: no recomponer la interfaz 16 veces por segundo
+            val now = SystemClock.elapsedRealtime()
+            val shown = _state.value.headingDeg
+            var d = if (shown == null) 360f else kotlin.math.abs(next - shown)
+            if (d > 180f) d = 360f - d
+            if (d >= 2f || now - lastHeadingEmit >= 1_000L) {
+                lastHeadingEmit = now
+                _state.update { it.copy(headingDeg = next) }
+            }
         }
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
             _state.update { it.copy(compassUnreliable = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) }
         }
+    }
+
+    private fun isMock(l: Location): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT >= 31) l.isMock else l.isFromMockProvider
+    }.getOrDefault(false)
+
+    private fun muestra(l: Location) = MuestraGps(
+        l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else null, l.elapsedRealtimeNanos / 1_000_000,
+        l.provider ?: "?", isMock(l), l,
+    )
+
+    /** Foto con la posición filtrada (promedio o la mejor de la ventana). */
+    private fun toFix(p: PosicionFiltrada): GeoFix {
+        val l = p.base.ref as Location
+        return toFix(l, false).copy(lat = p.lat, lon = p.lon, accuracyM = p.accuracyM, mock = p.mock, promediadas = p.promediadas.takeIf { it > 1 })
     }
 
     private fun toFix(l: Location, lastKnown: Boolean): GeoFix {
@@ -136,6 +163,7 @@ class GeoLocationTracker(private val context: Context) {
             satellitesVisible = if (isGps) st.satellitesVisible else null,
             lastKnown = lastKnown,
             ageMs = ageMs.coerceAtLeast(0),
+            mock = isMock(l),
         )
     }
 
@@ -144,24 +172,18 @@ class GeoLocationTracker(private val context: Context) {
         runCatching {
             declination = GeomagneticField(l.latitude.toFloat(), l.longitude.toFloat(), (if (l.hasAltitude()) l.altitude else 0.0).toFloat(), System.currentTimeMillis()).declination
         }
+        filtro.add(muestra(l))
         val best = pickBest() ?: return
         val gnssOffset = lastGps?.let { g ->
             // hora GNSS del instante de la posición frente a la hora del reloj en ese mismo instante
             val deviceAtFix = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - g.elapsedRealtimeNanos) / 1_000_000
             g.time - deviceAtFix
         }
-        _state.update { it.copy(fix = toFix(best, false), gnssOffsetMs = gnssOffset ?: it.gnssOffsetMs, providersEnabled = true) }
+        _state.update { it.copy(fix = toFix(best), gnssOffsetMs = gnssOffset ?: it.gnssOffsetMs, providersEnabled = true) }
     }
 
-    /** El GPS manda si es reciente (≤ 10 s) y no mucho peor que la red; si no, la más precisa de las recientes. */
-    private fun pickBest(): Location? {
-        val now = SystemClock.elapsedRealtimeNanos()
-        fun fresh(l: Location?, s: Int) = l?.takeIf { (now - it.elapsedRealtimeNanos) / 1e9 <= s }
-        val g = fresh(lastGps, 10)
-        val n = fresh(lastNet, 30)
-        if (g != null && (n == null || !n.hasAccuracy() || !g.hasAccuracy() || g.accuracy <= n.accuracy * 1.5f)) return g
-        return n ?: g
-    }
+    /** La mejor posición de la ventana del filtro (GPS reciente si lo hay; si no, la red). */
+    private fun pickBest(): PosicionFiltrada? = filtro.mejor(SystemClock.elapsedRealtime())
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -172,7 +194,9 @@ class GeoLocationTracker(private val context: Context) {
         if (!perm) { running = true; return }
         runCatching {
             for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (lm.allProviders.contains(p)) lm.requestLocationUpdates(p, 1000L, 0f, listener, Looper.getMainLooper())
+                // GPS a 1 Hz; la red cada 5 s (gasta y apenas mejora)
+                val every = if (p == LocationManager.GPS_PROVIDER) 1000L else 5000L
+                if (lm.allProviders.contains(p)) lm.requestLocationUpdates(p, every, 0f, listener, Looper.getMainLooper())
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) runCatching { lm.registerGnssStatusCallback(gnssCallback as GnssStatus.Callback, main) }
@@ -187,6 +211,7 @@ class GeoLocationTracker(private val context: Context) {
     fun stop() {
         if (!running) return
         running = false
+        filtro.clear()
         runCatching { lm.removeUpdates(listener) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) runCatching { lm.unregisterGnssStatusCallback(gnssCallback as GnssStatus.Callback) }
         sm.unregisterListener(sensorListener)
@@ -196,15 +221,23 @@ class GeoLocationTracker(private val context: Context) {
     fun restart() { stop(); start() }
 
     /**
-     * Posición para la foto: la mejor reciente; si no, la última recibida en esta sesión (≤ 2 min); y solo con
-     * [allowLastKnown], la última conocida del sistema (marcada como tal, con su antigüedad real).
+     * Posición para la foto: la mejor de la ventana; si no, la última recibida en esta sesión si tiene ≤ 30 s; y solo
+     * con [allowLastKnown], la última recibida o la última conocida del sistema, MARCADAS como «última conocida» con
+     * su antigüedad real (antes, una de hasta 2 min pasaba por actual).
      */
     fun fixForCapture(allowLastKnown: Boolean): GeoFix? {
         val st = _state.value
-        pickBest()?.let { return toFix(it, false) }
+        pickBest()?.let { return toFix(it) }
         val recent = listOfNotNull(lastGps, lastNet).maxByOrNull { it.elapsedRealtimeNanos }
-        if (recent != null && (SystemClock.elapsedRealtimeNanos() - recent.elapsedRealtimeNanos) / 1_000_000 < 120_000) return toFix(recent, false)
+        if (recent != null && (SystemClock.elapsedRealtimeNanos() - recent.elapsedRealtimeNanos) / 1_000_000 <= RECENT_MS) return toFix(recent, false)
         if (!allowLastKnown) return null
         return recent?.let { toFix(it, true) } ?: st.lastKnown
+    }
+
+    companion object {
+        /** Una posición de la sesión más antigua que esto ya no es «actual» para una foto. */
+        const val RECENT_MS = 30_000L
+        /** Por encima de esta precisión (m) la posición se marca «precisión baja». */
+        const val BAJA_PRECISION_M = 50f
     }
 }
