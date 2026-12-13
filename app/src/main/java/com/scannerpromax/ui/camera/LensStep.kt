@@ -22,8 +22,18 @@ internal object LensStep {
         maxPixels = maxPixels(tier),
     )
 
-    /** Foto + salida en BGR (3 B/px cada una) dentro del presupuesto de memoria del equipo (ARGB, 4 B/px). */
-    fun maxPixels(tier: DeviceTier): Int = (tier.maxWorkingPixels.toLong() * 4 / 3).coerceIn(4_000_000L, 20_000_000L).toInt()
+    /**
+     * Foto + salida en BGR (3 B/px cada una) dentro del presupuesto de memoria del equipo (ARGB, 4 B/px).
+     * B43: en gama alta (presupuesto máximo de 20 MP, ≥ 7 GB) se corrigen también las fotos de 24-50 MP (modo de
+     * alta resolución del sensor): ≈ 300 MB de memoria nativa en el peor caso, fuera del heap de Java. Antes se
+     * dejaban sin corregir.
+     */
+    fun maxPixels(tier: DeviceTier): Int =
+        if (!tier.isLowRam && tier.maxWorkingPixels >= HIGH_END_TIER_PIXELS) HIGH_RES_MAX_PIXELS
+        else (tier.maxWorkingPixels.toLong() * 4 / 3).coerceIn(4_000_000L, 20_000_000L).toInt()
+
+    private const val HIGH_END_TIER_PIXELS = 20_000_000
+    const val HIGH_RES_MAX_PIXELS = 52_000_000
 
     suspend fun apply(file: File, lens: SensorLens?, mode: ScanMode, enabled: Boolean, tier: DeviceTier): File {
         if (!enabled || !file.exists()) return file
