@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -178,6 +179,7 @@ fun IconCircleButton(
 ) {
     Box(
         modifier
+            .minimumInteractiveComponentSize()
             .size(size)
             .then(if (elevation > 0.dp && containerColor.alpha > 0f) Modifier.shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)) else Modifier)
             .clip(CircleShape)
@@ -266,6 +268,8 @@ fun FloatingBar(
     content: @Composable RowScope.() -> Unit,
 ) {
     val ui = MaterialTheme.ui
+    // En horizontal (poca altura) el degradado tapa mucho contenido: se reduce.
+    val fade = if (windowSize().isCompactHeight) minOf(fadeHeight, 90.dp) else fadeHeight
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         if (fadeColor.alpha > 0f) {
             Box(
@@ -273,7 +277,7 @@ fun FloatingBar(
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(0f to fadeColor.copy(alpha = 0f), 0.55f to fadeColor, 1f to fadeColor))
                     .navigationBarsPadding()
-                    .height(fadeHeight - 16.dp),
+                    .height(fade - 16.dp),
             )
         }
         Row(

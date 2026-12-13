@@ -200,6 +200,13 @@ fun HomeScreen(
     var vaultTargets by remember { mutableStateOf<List<Document>?>(null) }
     var sortPicker by remember { mutableStateOf(false) }
 
+    // B10: capturas que quedaron a medias si Android cerró la app (una vez por proceso), también al entrar por Inicio.
+    LaunchedEffect(Unit) {
+        val app = context.applicationContext
+        val n = runCatching { com.scannerpromax.ui.camera.CaptureJournal.recover(container) }.getOrDefault(0)
+        if (n > 0) Toast.makeText(app, if (n == 1) "Se recuperó 1 captura que quedó a medias" else "Se recuperaron $n capturas que quedaron a medias", Toast.LENGTH_LONG).show()
+    }
+
     // Selección múltiple (sobrevive a giros y a la muerte del proceso).
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(stateSaver = stringSetSaver) { mutableStateOf(emptySet<String>()) }

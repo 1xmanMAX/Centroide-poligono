@@ -437,7 +437,7 @@ fun ReviewScreen(
             bulkMessage = "Generando PDF…"
             bulkProgress = 0f
             try {
-                val pdf = com.scannerpromax.ui.home.buildSharePdf(container, d0.copy(pages = pages)) { p -> bulkProgress = p }
+                val pdf = com.scannerpromax.ui.home.buildSharePdf(container, d0.copy(pages = pages), progress = { p -> bulkProgress = p })
                 try {
                     context.startActivity(container.imageExporter.shareChooser(listOf(pdf), "application/pdf", "Compartir PDF"))
                 } catch (_: android.content.ActivityNotFoundException) {
