@@ -224,6 +224,14 @@ fun ReviewScreen(
         }
     }
 
+    // B10: capturas que quedaron a medias si Android cerró la app (una vez por proceso; llegan a su documento).
+    LaunchedEffect(Unit) {
+        reviewAppScope.launch {
+            val n = runCatching { com.scannerpromax.ui.camera.CaptureJournal.recover(container) }.getOrDefault(0)
+            if (n > 0) Toast.makeText(context.applicationContext, if (n == 1) "Se recuperó 1 captura que quedó a medias" else "Se recuperaron $n capturas que quedaron a medias", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Orden local (permite arrastrar sin esperar al disco).
     val order = remember { mutableStateListOf<Page>() }
     /** Página abierta en el visor a pantalla completa (índice en [order]), o null. */
@@ -413,6 +421,33 @@ fun ReviewScreen(
         }
     }
 
+    /** B15: compartir el PDF en un toque, con las opciones de Ajustes (las mismas que «Compartir PDF» en Inicio). */
+    fun quickSharePdf() {
+        val d0 = doc ?: return
+        if (bulkJob != null) return
+        val pages = order.toList()
+        if (pages.isEmpty()) { toast("No hay páginas"); return }
+        bulkJob = scope.launch {
+            bulkMessage = "Generando PDF…"
+            bulkProgress = 0f
+            try {
+                val pdf = com.scannerpromax.ui.home.buildSharePdf(container, d0.copy(pages = pages)) { p -> bulkProgress = p }
+                try {
+                    context.startActivity(container.imageExporter.shareChooser(listOf(pdf), "application/pdf", "Compartir PDF"))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    toast("No hay apps para compartir")
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                toast("No se pudo generar el PDF")
+            } finally {
+                bulkProgress = null
+                bulkJob = null
+            }
+        }
+    }
+
     fun merge(source: Document) {
         if (bulkJob != null) return
         bulkJob = scope.launch {
@@ -428,6 +463,31 @@ fun ReviewScreen(
             } finally {
                 bulkProgress = null
                 bulkJob = null
+            }
+        }
+    }
+
+    /** Páginas girándose ahora (un doble toque no gira dos veces a la vez sobre el mismo archivo). */
+    val rotating = remember { mutableStateListOf<String>() }
+
+    /** Gira 90° a la derecha SIN reprocesar (el procesado y la miniatura se giran sin pérdidas; ver [PageRotation]). */
+    fun rotatePage(pageId: String) {
+        if (pageId in rotating) return
+        rotating += pageId
+        reviewAppScope.launch {
+            try {
+                val p = repo.getPage(docId, pageId) ?: return@launch
+                val f = withContext(Dispatchers.IO) { repo.processedFileIfReady(docId, p) }
+                val aspect = f?.let { withContext(Dispatchers.IO) { com.scannerpromax.imaging.BitmapIO.decodeBounds(it.absolutePath) } }
+                    ?.let { (w, h) -> if (w > 0 && h > 0) w.toFloat() / h else null } ?: (p.width.toFloat() / p.height.coerceAtLeast(1))
+                val rot = (p.edits.rotation + 90) % 360
+                repo.updateEdits(docId, pageId, com.scannerpromax.imaging.PageRotation.withRotation(p.edits, rot, aspect))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                Toast.makeText(context.applicationContext, "No se pudo girar la página", Toast.LENGTH_SHORT).show()
+            } finally {
+                rotating -= pageId
             }
         }
     }
@@ -595,6 +655,7 @@ fun ReviewScreen(
                 exitSelection()
             }
         },
+        onQuickShare = if (callerMode == null) ({ quickSharePdf() }) else null,
         onAddCamera = { d?.let { onAddPages(it.mode) } },
         onAddGallery = { openGallery() },
         onFilter = {
@@ -646,6 +707,8 @@ fun ReviewScreen(
                 onRetake = onRetakePage?.let { r -> { p: Page -> viewerIndex = null; r(p.id) } },
                 onEditIdSide = onEditIdSide?.let { r -> { p: Page, side: Int -> viewerIndex = null; reopenViewerPageId = p.id; r(p.id, side) } },
                 onDismissIssues = { p -> scope.launch { runCatching { repo.dismissIssues(docId, p.id) } } },
+                onRotate = { p -> rotatePage(p.id) },
+                onDelete = { p -> viewerIndex = null; deleteWithUndo(listOf(p)) },
             )
         }
         // Vuelta del editor: se reabre el visor en la página editada (ya con su procesado nuevo). Solo en la composición
@@ -791,6 +854,8 @@ internal fun ReviewContent(
     onFilter: () -> Unit,
     onExport: () -> Unit,
     snackbar: SnackbarHostState,
+    /** Compartir el PDF en un toque con las opciones de Ajustes; null = sin botón. */
+    onQuickShare: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     selectedIds: Set<String> = emptySet(),
     onCancelSelection: () -> Unit = {},
@@ -965,6 +1030,7 @@ internal fun ReviewContent(
                         )
                     }
                     FloatingBarItem(AppIcons.Wand, "Filtro", onFilter)
+                    if (onQuickShare != null) FloatingBarItem(AppIcons.Document, "PDF", onQuickShare, Modifier.semantics { contentDescription = "Compartir PDF" }, enabled = pages.isNotEmpty())
                 }
                 PrimaryCapsuleButton(primaryLabel ?: "Exportar", onClick = onExport, icon = AppIcons.Share, enabled = pages.isNotEmpty(), height = 48.dp)
             }

@@ -539,8 +539,13 @@ private fun CameraContent(
         val lensOn = settings.lensCorrection
         suspend fun shotFile(): File =
             LensStep.apply(processor.mergeBurst(shots, removeGlare = true), lens, m, lensOn, container.deviceTier)
+        // B10: el diario apunta las fotos antes de mejorarlas (si Android mata la app, se recuperan al volver).
+        suspend fun journaled(block: suspend () -> Unit) {
+            val entry = CaptureJournal.add(container, m, currentDocId, shots)
+            try { block() } finally { CaptureJournal.remove(container, entry) }
+        }
         when (m) {
-            ScanMode.BOOK -> launchJob { processor.addBook(ensureDoc(m), shotFile(), extraEdits(m)) }
+            ScanMode.BOOK -> launchJob { journaled { processor.addBook(ensureDoc(m), shotFile(), extraEdits(m)) } }
             // DNI: se detecta la tarjeta (por su color) y se muestra al momento con sus esquinas para confirmar o
             // corregir el recorte; la hoja se compone al aceptar el reverso (o «Solo anverso").
             ScanMode.ID_CARD -> {
@@ -567,7 +572,7 @@ private fun CameraContent(
                     }
                 }
             }
-            else -> launchJob { processor.addStandard(ensureDoc(m), shotFile(), m) }
+            else -> launchJob { journaled { processor.addStandard(ensureDoc(m), shotFile(), m) } }
         }
     }
 
@@ -790,6 +795,14 @@ private fun CameraContent(
         if (settings.useSystemCamera && !systemCamAutoLaunched && systemShotPath == null) {
             systemCamAutoLaunched = true
             launchSystemCamera()
+        }
+    }
+
+    // Capturas que quedaron a medias si Android cerró la app (una vez por proceso).
+    LaunchedEffect(Unit) {
+        captureScope.launch {
+            val n = runCatching { CaptureJournal.recover(container) }.getOrDefault(0)
+            if (n > 0) toast(if (n == 1) "Se recuperó 1 captura que quedó a medias" else "Se recuperaron $n capturas que quedaron a medias")
         }
     }
 

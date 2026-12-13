@@ -65,6 +65,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -217,6 +218,10 @@ internal fun PageViewerDialog(
     onEditIdSide: ((Page, Int) -> Unit)? = null,
     /** El usuario descartó los avisos de calidad de la página ("Mejorar con Jev"). */
     onDismissIssues: (Page) -> Unit = {},
+    /** Girar 90° a la derecha sin reprocesar (B14); null = sin botón. */
+    onRotate: ((Page) -> Unit)? = null,
+    /** Eliminar la página (con «Deshacer» en el Documento); null = sin botón. */
+    onDelete: ((Page) -> Unit)? = null,
 ) {
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, max(0, pages.size - 1))) }
     // (la lista es una instantánea: los avisos descartados aquí se ocultan sin esperar al repositorio)
@@ -378,6 +383,8 @@ internal fun PageViewerDialog(
                 onClose = onDismiss,
                 onEdit = { onEdit(page) },
                 onRetake = onRetake?.let { r -> { r(page) } },
+                onRotate = onRotate?.let { r -> { r(page) } },
+                onDelete = onDelete?.let { r -> { r(page) } },
             )
             // Aviso de calidad de la captura (reflejo, dedo, página cortada, sombra fuerte): bajo la barra superior
             val issues = page.issues.orEmpty()
@@ -445,6 +452,8 @@ internal fun ViewerTopBar(
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
     onRetake: (() -> Unit)? = null,
+    onRotate: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     Row(
         modifier
@@ -455,9 +464,22 @@ internal fun ViewerTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconCircleButton(
-            AppIcons.Close, "Cerrar", onClose,
+            AppIcons.Close, "Cerrar", onClose, Modifier.minimumInteractiveComponentSize(),
             size = 36.dp, iconSize = 16.dp, containerColor = Color.White.copy(alpha = 0.16f), contentColor = Color.White, elevation = 0.dp,
         )
+        Spacer(Modifier.width(8.dp))
+        if (onDelete != null) {
+            IconCircleButton(
+                AppIcons.Trash, "Eliminar página", onDelete, Modifier.minimumInteractiveComponentSize(),
+                size = 36.dp, iconSize = 16.dp, containerColor = Color.White.copy(alpha = 0.16f), contentColor = Color.White, elevation = 0.dp,
+            )
+        }
+        if (onRotate != null) {
+            IconCircleButton(
+                AppIcons.RotateRight, "Girar a la derecha", onRotate, Modifier.minimumInteractiveComponentSize(),
+                size = 36.dp, iconSize = 16.dp, containerColor = Color.White.copy(alpha = 0.16f), contentColor = Color.White, elevation = 0.dp,
+            )
+        }
         Spacer(Modifier.weight(1f))
         if (rebuiltLabel != null) {
             ViewerTextButton(rebuiltLabel, onToggleRebuilt)
