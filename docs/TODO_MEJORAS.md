@@ -126,15 +126,31 @@ tablet, claro/oscuro, paleta Azul y otras). Imágenes sintéticas solamente.
       en ancho expandido y títulos de la cuadrícula en 2 líneas.
 - [x] Cámara · el panel lateral de la tablet mostraba «List» en vez de «Listo»: panel de 360 dp.
 - [x] Editar DNI · el control segmentado mostraba «Color mej…»: ahora «Mejorado».
-- [ ] Inicio y Revisión en horizontal: la cabecera ocupa casi toda la altura (se puede desplazar).
-- [ ] Visor de página en horizontal: el degradado superior y la píldora del paginador tapan la página.
-- [ ] Hoja Exportar en horizontal: se ve muy poco antes de los botones (se puede desplazar).
-- [ ] Editor de álbum en horizontal: la barra de acciones derecha se corta; título cortado en vertical.
-- [ ] Cámara de Foto GPS: usa emojis (✕ ☾ ⚡A 📱) en vez de los iconos vectoriales `AppIcons`.
-- [ ] Ajustes en tablet: el panel de detalle queda descentrado y con mucho espacio vacío.
-- [ ] Ajustes: «Tamaño del DNI en la hoja» ocupa 4 líneas.
-- [ ] Foto GPS · Exportar: la estimación «~4,0 MB → ~4,8 MB» confunde (el tamaño sube).
-- [ ] Editar DNI: la fila de herramientas se corta («18…»), solo se ve todo desplazando.
-- [ ] Editor en tablet: el panel lateral está casi vacío.
-- [ ] Foto GPS · galería en horizontal: aun compacta, la tarjeta «Fotos sin datos» llena la pantalla; se podría
-      plegar en altura compacta.
+- [x] Inicio y Revisión en horizontal: la cabecera ocupa casi toda la altura (se puede desplazar).
+      Inicio: título, búsqueda y ••• en una fila y la Bóveda como píldora junto a las carpetas. `LargeTitleHeader`
+      tiene modo `compact` (por defecto con `isCompactHeight`): «‹ Atrás · título/subtítulo · acciones» en una fila
+      (Revisión, Foto GPS, Ajustes, Bóveda, Comprimir…). Revisión oculta la línea de ayuda con poca altura.
+- [x] Visor de página en horizontal: el degradado superior y la píldora del paginador tapan la página.
+      Sin degradado con poca altura y paginador abajo a la derecha (`ViewerPagerOverlay`), al lado de la página.
+- [x] Hoja Exportar en horizontal: se ve muy poco antes de los botones (se puede desplazar).
+      Documento: hoja ancha en dos columnas (resumen, formato y botones | opciones). Foto GPS: hoja de 900 dp con
+      «Qué exportar» + botón a la izquierda y Sello/Calidad/Más opciones a la derecha, asa pequeña.
+- [x] Editor de álbum en horizontal: la barra de acciones derecha se corta; título cortado en vertical.
+      Rail de 160 dp con las acciones en dos columnas y barra superior más baja; en vertical, título en 2 líneas.
+- [x] Cámara de Foto GPS: usa emojis (✕ ☾ ⚡A 📱) en vez de los iconos vectoriales `AppIcons`.
+      `RoundIcon` recibe un `ImageVector`: Close, Moon, Phone y los iconos de flash de la cámara del escáner (`flashIcon`).
+- [x] Ajustes en tablet: el panel de detalle queda descentrado y con mucho espacio vacío.
+      Detalle de hasta 760 dp con márgenes de 32 dp y el título a la altura de «Ajustes».
+- [x] Ajustes: «Tamaño del DNI en la hoja» ocupa 4 líneas. Ahora «Tamaño del DNI» · «Ambas caras en A4» (2 líneas).
+- [x] Foto GPS · Exportar: la estimación «~4,0 MB → ~4,8 MB» confunde (el tamaño sube).
+      Si queda igual o mayor, solo «~4,8 MB»; si baja, «~8,4 MB · ahorra ~26 MB (−75 %)».
+- [x] Editar DNI: la fila de herramientas se corta («18…»), solo se ve todo desplazando.
+      Botones en filas que se reparten (`FlowRow` centrado), también los de la pestaña Hoja.
+- [x] Editor en tablet: el panel lateral está casi vacío.
+      Con alto de sobra: pestañas arriba y el panel de la herramienta en una tarjeta debajo, con miniaturas de
+      filtro más grandes (`LocalEditorRoomy`).
+- [x] Foto GPS · galería en horizontal: aun compacta, la tarjeta «Fotos sin datos» llena la pantalla; se podría
+      plegar en altura compacta. Ahora una línea «N fotos sin descripción · Completar» (abre el primer lote).
+- [x] Prueba `geo_menu_vertical` inestable («performMeasureAndLayout called during measure layout»): la captura dibujaba
+      también ventanas huérfanas de pruebas anteriores (WindowManagerGlobal es estático); ahora solo las de la actividad
+      actual.

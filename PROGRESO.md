@@ -747,3 +747,9 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - 10 arreglos visuales pequeños (docs/TODO_MEJORAS.md §D, [x]); los problemas que quedan van como [ ] en §D.
 - Capturas fuera del repo: /tmp/claude-0/-home-user/fd1fa83a-ce0b-5e57-90bd-06b9887dce8c/scratchpad/capturas (hojas hoja_*.png, pares antes_despues/).
 - Verificado: testDebugUnitTest assembleDebug → 975 tests, 11 omitidos, 0 fallos; APK debug OK. Sin cambios en gradle.properties ni versionCode. Pendiente: fusionar en libre.
+
+### Revisión visual, ronda 2 (rama libre-visual2, 2026-12-13)
+- Hechos todos los pendientes de docs/TODO_MEJORAS.md §D: cabeceras compactas con poca altura (`LargeTitleHeader(compact)`, por defecto con `isCompactHeight`; Inicio con título + búsqueda + ••• en una fila y la Bóveda como píldora), visor sin degradado y con el paginador al lado en horizontal (`ViewerPagerOverlay`), Exportar (documento y Foto GPS) en dos columnas en horizontal, rail del álbum en dos columnas y título en 2 líneas en vertical, iconos vectoriales en la cámara de Foto GPS (`RoundIcon(ImageVector)`), detalle de Ajustes en tablet más ancho y alineado, «Tamaño del DNI» en 2 líneas, estimación de Foto GPS sin flecha que sube («~4,8 MB» o «~8,4 MB · ahorra ~26 MB (−75 %)»), herramientas de Editar DNI en `FlowRow` (y más compacto en horizontal), panel lateral del editor en tablet (pestañas arriba + tarjeta, miniaturas mayores), «Fotos sin datos» en una línea en horizontal.
+- `geo_menu_vertical` estabilizado: la captura solo dibuja ventanas de la actividad actual (no las huérfanas de pruebas anteriores).
+- Capturas fuera del repo: /tmp/claude-0/-home-user/fd1fa83a-ce0b-5e57-90bd-06b9887dce8c/scratchpad/capturas2 (hojas hoja_*.png, pares antes_despues/*_par.png, scripts hojas.py/par.py).
+- Verificado: testDebugUnitTest assembleDebug → 975 tests, 11 omitidos, 0 fallos. Sin cambios en gradle.properties ni versionCode. Pendiente: fusionar en libre.

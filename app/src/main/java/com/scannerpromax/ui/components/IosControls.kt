@@ -78,7 +78,7 @@ import com.scannerpromax.ui.theme.ui
  * - Sin [onBack]: el título y las [actions] (p. ej. un [IconCircleButton] •••) comparten fila (Inicio).
  * - Con [onBack]: arriba "‹ [backLabel]" en el acento y las acciones a la derecha; debajo el título (Ajustes).
  *
- * - Con [compact] (poca altura, p. ej. móvil en horizontal) y [onBack]: una sola fila «‹ [backLabel] · título y
+ * - Con [compact] (por defecto con poca altura, p. ej. móvil en horizontal) y [onBack]: una sola fila «‹ [backLabel] · título y
  *   subtítulo · acciones» de unos 52 dp (antes la cabecera ocupaba casi toda la altura).
  *
  * No añade el relleno de la barra de estado: ponlo en el contenedor (p. ej. contentPadding de la lista).
@@ -92,7 +92,7 @@ fun LargeTitleHeader(
     subtitle: String? = null,
     titleStyle: TextStyle = MaterialTheme.typography.displaySmall,
     horizontalPadding: Dp = 20.dp,
-    compact: Boolean = false,
+    compact: Boolean = windowSize().isCompactHeight,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val ui = MaterialTheme.ui

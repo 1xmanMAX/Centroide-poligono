@@ -625,6 +625,7 @@ class RevisionCompletaScreenshotTest {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             val wide = EditorLayout.isWide(maxWidth.value, maxHeight.value)
             val sideW = EditorLayout.sidePanelWidth(maxWidth.value).dp
+            val shortH = com.scannerpromax.ui.components.windowSize().isCompactHeight
             val main: @Composable (Modifier) -> Unit = { m ->
                 Box(m.padding(16.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.aspectRatio(856f / 540f).border(2.dp, MaterialTheme.ui.accent, RoundedCornerShape(10.dp)).padding(2.dp)) {
@@ -633,13 +634,13 @@ class RevisionCompletaScreenshotTest {
                 }
             }
             val header: @Composable () -> Unit = {
-                Text("Editar DNI", color = Color.White.copy(alpha = 0.9f), fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
+                Text("Editar DNI", color = Color.White.copy(alpha = 0.9f), fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = if (shortH) 6.dp else 12.dp))
                 SegmentedControl(options = listOf("Hoja", "Anverso", "Reverso"), selectedIndex = 1, onSelect = {}, modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(8.dp))
             }
             val tools: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(card, null, Modifier.height(84.dp).width(134.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Fit)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (shortH) 2.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(card, null, (if (shortH) Modifier.height(50.dp).width(80.dp) else Modifier.height(84.dp).width(134.dp)).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Fit)
                     Spacer(Modifier.width(12.dp))
                     Text("Anverso · así quedará en la hoja", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                 }
@@ -653,7 +654,7 @@ class RevisionCompletaScreenshotTest {
                 )
             }
             val buttons: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (shortH) 8.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryCapsuleButton("Cancelar", onClick = {}, tonal = true, modifier = Modifier.weight(1f))
                     PrimaryCapsuleButton("Listo", onClick = {}, modifier = Modifier.weight(1f))
                 }

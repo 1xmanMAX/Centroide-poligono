@@ -440,13 +440,16 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
                         }
                     }
                 }
+                // Poca altura (móvil en horizontal): cabecera, vista «así quedará» y botones más bajos, para que las
+                // herramientas (ahora en dos filas) y la mejora quepan sin desplazar.
+                val shortH = com.scannerpromax.ui.components.windowSize().isCompactHeight
                 val header: @Composable () -> Unit = {
                     Text(
                         "Editar DNI",
                         color = Color.White.copy(alpha = 0.9f),
                         fontSize = 17.sp,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = if (shortH) 6.dp else 12.dp),
                     )
                     SegmentedControl(
                         options = if (slots[1] != null) listOf("Hoja", "Anverso", "Reverso") else listOf("Hoja", "Anverso"),
@@ -479,12 +482,12 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
                             }
                         }
                     } else if (slot != null) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (shortH) 2.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             CardSideResult(
                                 processor, slot.preview,
                                 CaptureProcessor.denormalize(slot.side.quad, slot.preview.width, slot.preview.height),
                                 slot.side, common,
-                                Modifier.height(84.dp).width(134.dp),
+                                if (shortH) Modifier.height(50.dp).width(80.dp) else Modifier.height(84.dp).width(134.dp),
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
@@ -503,7 +506,7 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
                 }
                 val buttons: @Composable () -> Unit = {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (shortH) 8.dp else 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         PrimaryCapsuleButton("Cancelar", onClick = { requestExit() }, tonal = true, modifier = Modifier.weight(1f))
