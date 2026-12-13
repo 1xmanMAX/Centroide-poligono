@@ -159,7 +159,7 @@ import kotlin.math.sqrt
 internal enum class ExportKind { PDF, IMAGES, TXT, DOCX }
 private enum class ExportAction { SAVE, SHARE }
 
-private data class Progress(val value: Float, val message: String)
+private typealias Progress = ExportProgress
 
 /**
  * PDF generado y cuántas páginas quedaron sin texto reconocido (el OCR falló en ellas) o, en el PDF reconstruido,
@@ -212,9 +212,15 @@ fun ExportScreen(
     // Páginas con maquetación de la IA (DocLayout) para el PDF reconstruido; -1 = aún sin contar.
     var aiPages by remember { mutableIntStateOf(-1) }
 
-    val progressFlow = remember { MutableStateFlow<Progress?>(null) }
+    // B35: el progreso y el trabajo viven en [ExportJobs] (siguen al salir de la pantalla; al volver se ven otra vez).
+    val progressFlow = remember(docId) { ExportJobs.progressFlow(docId) }
     val progress by progressFlow.collectAsState()
-    var job by remember { mutableStateOf<Job?>(null) }
+    var job by remember { mutableStateOf<Job?>(ExportJobs.job(docId)) }
+    LaunchedEffect(job) { job?.join(); job = null }
+    DisposableEffect(docId) {
+        ExportJobs.visible += docId
+        onDispose { ExportJobs.visible -= docId }
+    }
     var pendingAction by remember { mutableStateOf<ExportAction?>(null) }
     var lastSaved by remember { mutableStateOf<String?>(null) }
     // Lo último guardado (Uris de MediaStore) para ofrecer "Abrir" y "Compartir" en la tarjeta de éxito.
@@ -272,7 +278,8 @@ fun ExportScreen(
         if (fileName.isBlank()) fileName = sanitize(t)
     }
 
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+    // (contexto de la aplicación: la exportación puede terminar con la pantalla ya cerrada)
+    fun toast(msg: String) = Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show()
 
     fun pdfKey(d: Document): String =
         // Sin updatedAt: guardar el OCR que faltaba actualiza el documento y obligaba a regenerar el PDF
@@ -352,13 +359,14 @@ fun ExportScreen(
             return
         }
         ocrWarning = null
-        job = scope.launch {
+        if (ExportJobs.job(docId) != null) { toast("Ya se está exportando este documento"); return }
+        job = ExportJobs.start(context, docId, d.title) {
             progressFlow.value = Progress(0f, "Preparando…")
             try {
                 val name = fileNameOr(fileName, d.title)
                 when (kind) {
                     ExportKind.PDF -> {
-                        val built = buildPdf(d) ?: return@launch
+                        val built = buildPdf(d) ?: return@start
                         val pdf = built.file
                         if (built.missingText > 0) ocrWarning = built.missingText to action
                         if (action == ExportAction.SAVE) {
@@ -402,7 +410,7 @@ fun ExportScreen(
                         val ocrs = recognizeAll(d, 0f, 0.85f)
                         if (ocrs.all { it == null || it.displayText.isBlank() }) {
                             toast("No se encontró texto en el documento")
-                            return@launch
+                            return@start
                         }
                         ocrs.count { it == null }.takeIf { it > 0 }?.let { ocrWarning = it to action }
                         progressFlow.value = Progress(0.9f, if (format == TextFormat.DOCX) "Generando documento Word…" else "Generando texto…")
@@ -445,7 +453,11 @@ fun ExportScreen(
         }
     }
 
-    BackHandler { if (job != null) job?.cancel() else onBack() }
+    // Atrás con una exportación en curso: se sale y la exportación SIGUE (notificación con progreso y «Cancelar»).
+    BackHandler {
+        if (job != null) toast("La exportación sigue en segundo plano")
+        onBack()
+    }
 
     fun openSaved() {
         val uri = savedUris.firstOrNull() ?: return
@@ -524,7 +536,7 @@ fun ExportScreen(
         ocrWarningCount = ocrWarning?.first,
         onRetry = { ocrWarning?.second?.let { start(it) } },
         busy = progress != null,
-        onCancel = { if (job != null) job?.cancel() else onBack() },
+        onCancel = { if (job != null) ExportJobs.cancel(docId) else onBack() },
         onSave = { start(ExportAction.SAVE) },
         onShare = { start(ExportAction.SHARE) },
         thumbnail = { p, i, m -> ExportThumb(container, docId, p, i, m) },
@@ -538,7 +550,7 @@ fun ExportScreen(
             visible = pr != null,
             message = pr?.message ?: "",
             progress = pr?.value,
-            onCancel = { job?.cancel() },
+            onCancel = { ExportJobs.cancel(docId) },
             modifier = Modifier.fillMaxSize(),
         )
     }
