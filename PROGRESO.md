@@ -713,3 +713,13 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - Contenedor nuevo: SDK reinstalado. FALTA la llave de firma libre (libre-keystore.jks + keystore-libre.properties): pedida al usuario; sin ella no se firma el APK release.
 - To-do priorizada en docs/TODO_MEJORAS.md (A: inicio/ajustes/bóveda, B: escáner/editor/álbum/PDF, C: Foto GPS).
 - Agentes en worktrees: ramas libre-mejora-inicio, libre-mejora-escaner, libre-mejora-geo. Notas: /tmp/claude-0/bench/notes_mejora_<área>.md.
+
+### Mejora de Inicio, Ajustes y Bóveda (rama `libre-mejora-inicio`, 2026-12-13)
+- Implementada la sección A de `docs/TODO_MEJORAS.md` (A1–A38, todos los P0/P1 y los P2 razonables).
+- Novedades: helper adaptativo `ui/components/Adaptive.kt` (clases de ventana, ancho máximo, insets laterales);
+  Inicio con cuadrícula adaptativa, selección múltiple, eliminar con «Deshacer», orden y vista persistentes
+  (`home_prefs`), último modo de escaneo; Bóveda sin bloqueo durante operaciones largas, visor con paginador y zoom,
+  cachés acotadas, sin doble huella al escanear dentro; alertas desplazables; Ajustes con valores reales,
+  lista y detalle en tablets, PinDesk y licencia legible; errores en español (`userMessage`).
+- No hecho: lista y detalle en la Bóveda (decisión de privacidad). A35 sin cambio (ya correcto).
+- Notas: `/tmp/claude-0/bench/notes_mejora_inicio.md`. Pendiente: fusionar en `libre` y probar en dispositivo.
