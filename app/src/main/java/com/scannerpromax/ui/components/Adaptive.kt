@@ -77,8 +77,8 @@ val ContentMaxWidth: Dp = 640.dp
 /** Ancho máximo de cuadrículas de documentos (más ancho: caben más columnas). */
 val GridMaxWidth: Dp = 1100.dp
 
-/** Celda mínima de las cuadrículas de documentos: 2 columnas en móvil, 3-4 en horizontal, 5-6 en tablet. */
-val DocumentCellMin: Dp = 156.dp
+/** Celda mínima de las cuadrículas de documentos: 2 columnas en móvil (también de 320 dp), 4-5 en horizontal, 6-7 en tablet. */
+val DocumentCellMin: Dp = 132.dp
 
 /** Celda mínima de la vista de lista: 1 columna en móvil, 2 en tablet. */
 val DocumentRowMin: Dp = 360.dp
