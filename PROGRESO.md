@@ -723,3 +723,4 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - Exportar: cancelable (borra el ZIP), JPEG STORED con CRC, limpieza de temporales > 24 h.
 - Tests nuevos: PreviewWatchdogTest, FiltroGpsTest, GeoCamaraLogicaTest, BorradorTextosTest, GeoRecuperacionTest, GeoColumnasTest.
 - Pendiente: probar en dispositivo real (vigilante, plan B, noche automática, tabletas).
+- Verificado: testDebugUnitTest assembleDebug → 920 tests (887 + 33 nuevos), 11 omitidos, 0 fallos. Sin cambios en gradle.properties, versionCode ni app/build.gradle.kts.
