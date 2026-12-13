@@ -755,3 +755,5 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - Verificado: testDebugUnitTest assembleDebug → 975 tests, 11 omitidos, 0 fallos. Sin cambios en gradle.properties ni versionCode. Pendiente: fusionar en libre.
 
 - 2026-12-13: revisión visual ronda 1 (1197f0e) y 2 (c83459b) integradas en libre: 75 capturas Robolectric, 22 arreglos de diseño. Capturas en scratchpad/capturas y capturas2 (fuera del repo). 975 tests OK. Sigue pendiente la llave de firma para el APK 1.16.0.
+
+- 2026-12-13: Libre 1.16.0 (versionCode 18) firmado con LLAVE NUEVA (libre-keystore-2.jks, alias libre; la anterior se perdió en el cambio de contenedor y el usuario tampoco la tenía). Requiere desinstalar la versión anterior. Llave enviada al usuario; está en scratchpad/libre (efímero). 975 tests OK.
