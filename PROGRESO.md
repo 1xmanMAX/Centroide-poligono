@@ -753,3 +753,5 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - `geo_menu_vertical` estabilizado: la captura solo dibuja ventanas de la actividad actual (no las huérfanas de pruebas anteriores).
 - Capturas fuera del repo: /tmp/claude-0/-home-user/fd1fa83a-ce0b-5e57-90bd-06b9887dce8c/scratchpad/capturas2 (hojas hoja_*.png, pares antes_despues/*_par.png, scripts hojas.py/par.py).
 - Verificado: testDebugUnitTest assembleDebug → 975 tests, 11 omitidos, 0 fallos. Sin cambios en gradle.properties ni versionCode. Pendiente: fusionar en libre.
+
+- 2026-12-13: revisión visual ronda 1 (1197f0e) y 2 (c83459b) integradas en libre: 75 capturas Robolectric, 22 arreglos de diseño. Capturas en scratchpad/capturas y capturas2 (fuera del repo). 975 tests OK. Sigue pendiente la llave de firma para el APK 1.16.0.
