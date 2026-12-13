@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -127,8 +128,8 @@ internal fun GeoProjectsScreen(container: AppContainer, onBack: () -> Unit, onOp
         if (all.isEmpty()) item {
             Centered {
                 Text(
-                    "Crea un proyecto (obra) con sus partidas y logos. Las fotos se toman con la cámara del teléfono y se les añade " +
-                        "la ubicación (UTM WGS84), la fecha y hora y un pequeño mapa.",
+                    "Crea una obra con solo el nombre (partidas y logos se completan después). Las fotos se toman con la cámara de " +
+                        "la app y llevan la ubicación (UTM WGS84), la fecha y hora y un pequeño mapa.",
                     color = MaterialTheme.ui.secondaryLabel,
                 )
             }
@@ -254,6 +255,8 @@ internal fun GeoProjectScreen(
     val store = container.geoPhotos
     val dbs by store.dbs.collectAsState()
     val settings by store.settings.collectAsState()
+    val processing by store.processing.collectAsState()
+    val ocultas by store.ocultas.collectAsState()
     val db = dbs[pid] ?: run { Centered { Text("Proyecto no encontrado") }; return }
     val p = db.proyecto
     val ui = MaterialTheme.ui
@@ -269,7 +272,7 @@ internal fun GeoProjectScreen(
     val pestana = pestanaValida(settings.pestanaGaleria[pid], p.etiquetas)
     fun elegirPestana(e: String?) = store.updateSettings { s -> s.copy(pestanaGaleria = if (e == null) s.pestanaGaleria - pid else s.pestanaGaleria + (pid to e)) }
     val activas = Etiquetas.activas(p.etiquetas).map { it.nombre }
-    val fotos = remember(db, pestana, filtros) { fotosGaleria(db, pestana, filtros) }
+    val fotos = remember(db, pestana, filtros, ocultas) { fotosGaleria(db, pestana, filtros).filterNot { it.id in ocultas } }
     val contadores = remember(db, filtros, activas) { contadoresPestanas(db, activas, filtros) }
     val ctx = LocalContext.current
     // selección de varias fotos (mantener pulsada): «Etiquetar (n)» y «Fecha y hora»
@@ -278,18 +281,27 @@ internal fun GeoProjectScreen(
     var tagging by remember { mutableStateOf(false) }
     var nuevaEtiqueta by remember { mutableStateOf(false) }
     var renombrando by remember { mutableStateOf<String?>(null) }
+    var borrando by remember { mutableStateOf(false) }
+    /** Últimas fotos eliminadas (para «Deshacer»). */
+    var deshacer by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(deshacer) { if (deshacer != null) { kotlinx.coroutines.delay(5_500); deshacer = null } }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     val open = db.incidencias.count { it.abierta }
-    // la carpeta ya enciende la ubicación: al pulsar «Tomar foto» el GPS suele tener posición
-    rememberGeoTracker()
-    LaunchedEffect(pid) { store.markUsed(pid) }
+    // la carpeta enciende la ubicación UN RATO: al pulsar «Tomar foto» el GPS suele tener posición
+    rememberGeoTracker(calentarMs = 120_000L)
+    LaunchedEffect(pid) { store.markUsed(pid); store.recoverPending() }
 
-    // zoom de la cuadrícula: pellizcar cambia las columnas (se recuerda en los ajustes)
-    var cols by remember { mutableIntStateOf(GaleriaColumnas.clamp(settings.columnasGaleria)) }
-    val pinch = remember { PinchColumnas(cols) }
+    // zoom de la cuadrícula: pellizcar cambia la preferencia (se recuerda); las columnas reales dependen del ancho
+    var pref by remember { mutableIntStateOf(GaleriaColumnas.clamp(settings.columnasGaleria)) }
+    val pinch = remember { PinchColumnas(pref) }
     val escala = remember { Animatable(1f) }
     var pivotX by remember { mutableFloatStateOf(0.5f) }
     var anchoLista by remember { mutableIntStateOf(1) }
+    val densidad = androidx.compose.ui.platform.LocalDensity.current
+    val anchoDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
+        .let { conf -> if (anchoLista > 1) anchoLista / densidad.density else conf }
+    val cols = GaleriaColumnas.porAncho(anchoDp, pref)
+    val ladoMini = com.scannerpromax.geo.GeoThumbs.ladoPara(anchoLista / cols.coerceAtLeast(1))
     val listState = rememberLazyListState()
 
     /**
@@ -330,7 +342,7 @@ internal fun GeoProjectScreen(
                     }
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = ui.elevated) {
-                    MenuEntrada("Exportar ZIP", AppIcons.Export) { menu = false; exportando = emptyList() }
+                    MenuEntrada("Exportar…", AppIcons.Export) { menu = false; exportando = emptyList() }
                     MenuEntrada(if (open > 0) "Incidencias ($open abierta${if (open > 1) "s" else ""})" else "Incidencias", AppIcons.Warning) { menu = false; onIncidents() }
                     MenuEntrada("Etiquetas…", Icons.AutoMirrored.Outlined.Label) { menu = false; onEtiquetas() }
                     MenuEntrada(
@@ -350,6 +362,9 @@ internal fun GeoProjectScreen(
                 onFecha = { adjusting = true },
                 onCancelar = { selected = emptySet() },
                 compartiendo = compartiendo,
+                onEliminar = { borrando = true },
+                onTodo = { selected = if (selected.size >= fotos.size) emptySet() else fotos.map { it.id }.toSet() },
+                todo = selected.size >= fotos.size && fotos.isNotEmpty(),
             ) else
             // botón GRANDE: abre la cámara de ESTE proyecto al instante (sin preguntar nada)
             Button(onClick = onCapture, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
@@ -363,7 +378,7 @@ internal fun GeoProjectScreen(
             onPinch = { z, c ->
                 pivotX = (c.x / anchoLista).coerceIn(0f, 1f)
                 if (pinch.pellizco(z)) {
-                    cols = pinch.columnas
+                    pref = pinch.columnas
                     store.updateSettings { it.copy(columnasGaleria = pinch.columnas) }
                 }
                 scope.launch { escala.snapTo(pinch.escala) }
@@ -371,6 +386,13 @@ internal fun GeoProjectScreen(
             onEnd = { pinch.soltar(); scope.launch { escala.animateTo(1f) } },
         ),
         overlay = {
+            deshacer?.let { ids ->
+                UndoBar(
+                    if (ids.size == 1) "Foto eliminada" else "${ids.size} fotos eliminadas",
+                    onUndo = { store.deshacerBorrado(ids); deshacer = null },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                )
+            }
             val desplazable = listState.canScrollForward || listState.canScrollBackward
             if (desplazable && fotos.size > cols * 6) FastScrollButton(
                 onTop = { scope.launch { listState.animateScrollToItem(0) } },
@@ -412,7 +434,7 @@ internal fun GeoProjectScreen(
             SectionLabel("Fotos sin datos")
             Card {
                 Text(
-                    "${pendientes.sumOf { it.second.size }} foto(s) en ${pendientes.size} lote(s) aún sin descripción. Complétalas para que salgan bien en el panel.",
+                    "${fotosTxt(pendientes.sumOf { it.second.size })} en ${if (pendientes.size == 1) "1 lote" else "${pendientes.size} lotes"} aún sin descripción. Complétalas para que salgan bien en el panel.",
                     color = ui.label,
                 )
                 pendientes.forEach { (lote, fs) ->
@@ -420,9 +442,9 @@ internal fun GeoProjectScreen(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onCompleteBatch(lote.ifEmpty { "-" }) }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        fs.take(4).forEach { f -> GeoThumbImage(thumbFile(store, f), Modifier.size(44.dp).clip(RoundedCornerShape(6.dp))) }
+                        fs.take(4).forEach { f -> GeoThumbImage(store, f, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)), version = f.id in processing) }
                         Column(Modifier.weight(1f)) {
-                            Text("${fs.size} foto(s) · ${fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId)}", color = ui.label, maxLines = 1)
+                            Text("${fotosTxt(fs.size)} · ${fmtDateTime(fs.first().captureTimeMs, fs.first().timeZoneId)}", color = ui.label, maxLines = 1)
                             if (db.lotes.firstOrNull { it.id == lote }?.problema == true) Text("Marcado: hay un problema", color = ui.secondaryLabel, style = MaterialTheme.typography.labelSmall)
                         }
                         SinDatosBadge("Completar")
@@ -431,19 +453,26 @@ internal fun GeoProjectScreen(
             }
             Gap(6)
         }
-        if (selected.isNotEmpty()) item(key = "sel") {
-            Text("${selected.size} seleccionada(s)", color = ui.secondaryLabel, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        }
         if (fotos.isEmpty()) item(key = "vacio") {
             Centered { Text(if (db.fotos.isEmpty()) "Aún no hay fotos: pulsa «Tomar foto»." else "Sin fotos con esta pestaña o estos filtros.", color = ui.secondaryLabel) }
         }
         // cuadrícula densa por meses (cabecera pegajosa), la más reciente primero
         for ((mes, fs) in porMes(fotos)) {
             stickyHeader(key = "m_$mes") {
-                Text(
-                    mes, color = ui.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.fillMaxWidth().background(ui.groupedBackground).padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                // con selección: tocar el mes selecciona (o quita) todas sus fotos
+                val idsMes = fs.map { it.id }
+                val todoMes = selected.isNotEmpty() && selected.containsAll(idsMes)
+                Row(
+                    Modifier.fillMaxWidth().background(ui.groupedBackground)
+                        .then(if (selected.isNotEmpty()) Modifier.clickable(onClickLabel = "Seleccionar el mes") {
+                            selected = if (todoMes) selected - idsMes.toSet() else selected + idsMes
+                        } else Modifier)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(mes, color = ui.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (selected.isNotEmpty()) Text(if (todoMes) "Quitar el mes" else "Seleccionar el mes", color = ui.accent, style = MaterialTheme.typography.labelMedium)
+                }
             }
             items(fs.chunked(cols), key = { row -> "$cols:" + row.first().id }) { row ->
                 Row(
@@ -459,7 +488,7 @@ internal fun GeoProjectScreen(
                 ) {
                     row.forEach { f ->
                         fun toggle() { selected = if (f.id in selected) selected - f.id else selected + f.id }
-                        GridTile(store, f, cols, Modifier.weight(1f), selected = f.id in selected, onLongClick = { toggle() }) {
+                        GridTile(store, f, cols, Modifier.weight(1f), selected = f.id in selected, lado = ladoMini, enProceso = f.id in processing, onLongClick = { toggle() }) {
                             if (selected.isNotEmpty()) toggle()
                             else { VisorOrden.fijar(pid, fotos.map { it.id }); onPhoto(f.id) }
                         }
@@ -469,6 +498,21 @@ internal fun GeoProjectScreen(
             }
         }
     }
+    if (borrando) AlertDialog(
+        onDismissRequest = { borrando = false },
+        title = { Text(if (selected.size == 1) "¿Eliminar 1 foto?" else "¿Eliminar ${selected.size} fotos?") },
+        text = { Text("Se borran la foto con sello y el original. Puedes deshacerlo durante unos segundos.") },
+        confirmButton = {
+            TextButton(onClick = {
+                borrando = false
+                val ids = selected.toList()
+                selected = emptySet()
+                store.borrarConDeshacer(pid, ids)
+                deshacer = ids
+            }) { Text("Eliminar", color = ui.red) }
+        },
+        dismissButton = { TextButton(onClick = { borrando = false }) { Text("Cancelar") } },
+    )
     exportando?.let { sel ->
         ExportSheet(container, pid, seleccion = sel, initialPeriod = filtros.periodo, initialEtiqueta = pestana) { exportando = null }
     }
@@ -536,6 +580,9 @@ internal fun SeleccionBar(
     onFecha: () -> Unit,
     onCancelar: () -> Unit,
     compartiendo: Pair<Int, Int>? = null,
+    onEliminar: (() -> Unit)? = null,
+    onTodo: (() -> Unit)? = null,
+    todo: Boolean = false,
 ) {
     val ui = MaterialTheme.ui
     Column(Modifier.fillMaxWidth()) {
@@ -545,6 +592,10 @@ internal fun SeleccionBar(
                 compartiendo?.let { "Preparando ${it.first + 1} de ${it.second}…" } ?: if (n == 1) "1 seleccionada" else "$n seleccionadas",
                 color = ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
             )
+            if (onTodo != null) TextButton(onClick = onTodo) { Text(if (todo) "Ninguna" else "Todas", color = ui.accent) }
+            if (onEliminar != null) IconButton(onClick = onEliminar, enabled = n > 0 && compartiendo == null) {
+                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar ($n)", tint = if (n > 0) ui.red else ui.tertiaryLabel)
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             AccionSeleccion("Compartir ($n)", Icons.Outlined.Share, enabled = n > 0 && compartiendo == null, onClick = onCompartir, modifier = Modifier.weight(1f))
@@ -623,12 +674,13 @@ internal fun recentLotes(fotos: List<GeoPhotoMeta>): List<Pair<String, List<GeoP
 @Composable
 private fun GridTile(
     store: GeoPhotoStore, f: GeoPhotoMeta, cols: Int, modifier: Modifier,
-    selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    selected: Boolean = false, lado: Int = com.scannerpromax.geo.GeoThumbs.LADO, enProceso: Boolean = false,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val ui = MaterialTheme.ui
     val small = GaleriaColumnas.compacta(cols)
     Box(modifier.aspectRatio(1f).combinedClickable(onLongClick = onLongClick, onClick = onClick)) {
-        GeoThumbImage(thumbFile(store, f), Modifier.fillMaxSize().then(if (selected) Modifier.padding(4.dp).clip(RoundedCornerShape(6.dp)) else Modifier))
+        GeoThumbImage(store, f, Modifier.fillMaxSize().then(if (selected) Modifier.padding(4.dp).clip(RoundedCornerShape(6.dp)) else Modifier), lado = lado, version = enProceso)
         val marcas = buildList {
             if (f.incidenciaId != null) add("⚠")
             if (f.fechaEditada && !small) add("✎")
@@ -778,3 +830,17 @@ private fun IncidentDialog(
     )
 }
 
+
+/** Barra «Foto eliminada · Deshacer» (unos segundos tras eliminar). */
+@Composable
+internal fun UndoBar(texto: String, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).background(ui.label).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(texto, color = ui.groupedBackground, modifier = Modifier.padding(vertical = 12.dp))
+        Box(Modifier.width(12.dp))
+        TextButton(onClick = onUndo) { Text("Deshacer", color = ui.groupedBackground, fontWeight = FontWeight.Bold) }
+    }
+}

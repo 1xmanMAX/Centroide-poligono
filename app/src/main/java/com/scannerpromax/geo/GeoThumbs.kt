@@ -16,12 +16,22 @@ import kotlin.math.min
  */
 object GeoThumbs {
     const val LADO = 256
+    /** Miniatura grande (celdas de > 300 px: 3 columnas en pantallas de 1440 px, tabletas). */
+    const val LADO_GRANDE = 512
 
-    private fun clave(src: File): String = Integer.toHexString(src.absolutePath.hashCode())
+    /** Lado de miniatura adecuado para una celda de [celdaPx] píxeles. */
+    fun ladoPara(celdaPx: Int): Int = if (celdaPx > 300) LADO_GRANDE else LADO
+
+    /**
+     * Carpeta de las miniaturas de [src]: por foto (`<carpeta de la foto>_<archivo>`, p. ej. `F1a2b3c4d_foto`; sin
+     * colisiones de hash) y aparte, así limpiar las versiones viejas no recorre las miniaturas de todo el proyecto.
+     */
+    private fun carpeta(dir: File, src: File): File =
+        File(dir, (src.parentFile?.name?.let { it + "_" } ?: "") + src.name.substringBeforeLast('.'))
 
     /** Archivo de la miniatura de [src] (exista o no aún). */
     fun archivo(dir: File, src: File, lado: Int = LADO): File =
-        File(dir, "${clave(src)}_${src.lastModified()}_${src.length()}_$lado.jpg")
+        File(carpeta(dir, src), "${src.lastModified()}_${src.length()}_$lado.jpg")
 
     /** La miniatura si ya está hecha y al día (sin generar nada: se puede llamar desde la UI). */
     fun cacheada(dir: File, src: File, lado: Int = LADO): File? = archivo(dir, src, lado).takeIf { it.isFile && it.length() > 0 }
@@ -30,16 +40,15 @@ object GeoThumbs {
     fun obtener(dir: File, src: File, lado: Int = LADO): File? {
         if (!src.isFile) return null
         cacheada(dir, src, lado)?.let { return it }
-        dir.mkdirs()
-        val bmp = decodificar(src, lado) ?: return null
         val out = archivo(dir, src, lado)
-        val tmp = File(dir, out.name + ".tmp")
+        out.parentFile?.mkdirs()
+        val bmp = decodificar(src, lado) ?: return null
+        val tmp = File(out.parentFile, out.name + ".tmp")
         return try {
             tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
             if (!tmp.renameTo(out)) { tmp.copyTo(out, true); tmp.delete() }
             // las versiones antiguas de la misma foto (otra fecha/tamaño) sobran
-            val pref = clave(src) + "_"
-            dir.listFiles()?.filter { it.name.startsWith(pref) && it.name != out.name && it.name.endsWith("_$lado.jpg") }?.forEach { it.delete() }
+            out.parentFile?.listFiles()?.filter { it.name != out.name && it.name.endsWith("_$lado.jpg") }?.forEach { it.delete() }
             out
         } catch (_: Throwable) {
             tmp.delete(); null

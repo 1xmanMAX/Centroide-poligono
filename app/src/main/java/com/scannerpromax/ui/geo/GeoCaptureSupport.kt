@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import com.scannerpromax.geo.CropMath
 import com.scannerpromax.geo.GeoLocationTracker
@@ -45,12 +46,21 @@ internal object GeoTrackerHub {
     }
 }
 
-/** La ubicación compartida mientras esta pantalla esté en la composición. */
+/**
+ * La ubicación compartida mientras esta pantalla esté en la composición. Con [calentarMs] (carpeta del proyecto) solo
+ * se mantiene encendida ese rato: basta para que al pulsar «Tomar foto» ya haya posición, sin gastar batería ni usar
+ * la ubicación mientras se miran fotos.
+ */
 @Composable
-internal fun rememberGeoTracker(): GeoLocationTracker {
+internal fun rememberGeoTracker(calentarMs: Long? = null): GeoLocationTracker {
     val ctx = LocalContext.current
     val t = remember { GeoTrackerHub.acquire(ctx) }
-    DisposableEffect(Unit) { onDispose { GeoTrackerHub.release() } }
+    var held by remember { mutableStateOf(true) }
+    if (calentarMs != null) androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(calentarMs)
+        if (held) { held = false; GeoTrackerHub.release() }
+    }
+    DisposableEffect(Unit) { onDispose { if (held) { held = false; GeoTrackerHub.release() } } }
     return t
 }
 

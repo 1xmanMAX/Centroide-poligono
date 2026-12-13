@@ -1,5 +1,7 @@
 package com.scannerpromax.ui.geo
 
+import com.scannerpromax.geo.GeoPhotoMeta
+import com.scannerpromax.geo.GeoPhotoStore
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -80,9 +82,9 @@ internal fun GeoListScreen(
 
 /** Miniatura de un archivo que cambia (re-estampado): la clave de caché incluye la fecha de modificación. */
 @Composable
-internal fun FileImage(file: File, modifier: Modifier = Modifier, maxPx: Int = 480, crop: Boolean = true) {
+internal fun FileImage(file: File, modifier: Modifier = Modifier, maxPx: Int = 480, crop: Boolean = true, cacheKey: String? = null) {
     val ctx = LocalContext.current
-    val req = ImageRequest.Builder(ctx).data(file).memoryCacheKey(file.path + "@" + file.lastModified())
+    val req = ImageRequest.Builder(ctx).data(file).memoryCacheKey(cacheKey ?: (file.path + "@" + file.lastModified()))
         .diskCachePolicy(CachePolicy.DISABLED).size(maxPx).build()
     AsyncImage(model = req, contentDescription = null, contentScale = if (crop) ContentScale.Crop else ContentScale.Fit, modifier = modifier)
 }
@@ -90,23 +92,46 @@ internal fun FileImage(file: File, modifier: Modifier = Modifier, maxPx: Int = 4
 /** Límite de miniaturas generándose a la vez (gama baja: no saturar CPU ni memoria al desplazar rápido). */
 private val thumbPermits = kotlinx.coroutines.sync.Semaphore(2)
 
+/** Últimas miniaturas resueltas por clave (se muestran al momento mientras se comprueba si siguen al día). */
+private val thumbMem = object : LinkedHashMap<String, File>(512, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, File>?) = size > 1500
+}
+
 /**
- * Miniatura cuadrada de la cuadrícula: desde la caché de [GeoThumbs] (256 px, recortada al centro). Si aún no existe
- * se genera en segundo plano (inSampleSize: nunca se decodifica la foto grande en la cuadrícula).
+ * Miniatura cuadrada de la cuadrícula: desde la caché de [GeoThumbs] (256 o 512 px, recortada al centro). Todo lo que
+ * toca el disco (qué archivo usar, si la miniatura está al día, generarla) va en segundo plano: la composición no hace
+ * ninguna consulta al disco. [version] = cualquier cosa que cambie cuando la foto se re-estampa.
  */
+@Composable
+internal fun GeoThumbImage(store: GeoPhotoStore, m: GeoPhotoMeta, modifier: Modifier = Modifier, lado: Int = com.scannerpromax.geo.GeoThumbs.LADO, version: Any? = null) {
+    val ctx = LocalContext.current
+    val dir = remember { File(ctx.cacheDir, "geo_thumbs") }
+    val memKey = m.id + "@" + lado
+    val thumb by produceState(synchronized(thumbMem) { thumbMem[memKey] }, m, lado, version) {
+        val t = thumbPermits.withPermit {
+            withContext(Dispatchers.IO) { com.scannerpromax.geo.GeoThumbs.obtener(dir, thumbFile(store, m), lado) }
+        }
+        if (t != null) { synchronized(thumbMem) { thumbMem[memKey] = t }; value = t }
+    }
+    val t = thumb
+    if (t == null) Box(modifier.background(MaterialTheme.ui.fill))
+    else FileImage(t, modifier, maxPx = lado, cacheKey = t.path)
+}
+
+/** Igual, para un archivo cualquiera (portada de la carpeta en Inicio): sin consultas al disco en la composición. */
 @Composable
 internal fun GeoThumbImage(src: File, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val dir = remember { File(ctx.cacheDir, "geo_thumbs") }
-    val key = src.path + "@" + src.lastModified() + "@" + src.length()
-    val thumb by produceState(remember(key) { com.scannerpromax.geo.GeoThumbs.cacheada(dir, src) }, key) {
-        if (value == null) value = thumbPermits.withPermit {
-            withContext(Dispatchers.IO) { com.scannerpromax.geo.GeoThumbs.obtener(dir, src) }
-        }
+    val memKey = src.path
+    val thumb by produceState(synchronized(thumbMem) { thumbMem[memKey] }, src) {
+        val t = thumbPermits.withPermit { withContext(Dispatchers.IO) { com.scannerpromax.geo.GeoThumbs.obtener(dir, src) } }
+        if (t != null) { synchronized(thumbMem) { thumbMem[memKey] = t } }
+        value = t
     }
     val t = thumb
     if (t == null) Box(modifier.background(MaterialTheme.ui.fill))
-    else FileImage(t, modifier, maxPx = com.scannerpromax.geo.GeoThumbs.LADO)
+    else FileImage(t, modifier, maxPx = com.scannerpromax.geo.GeoThumbs.LADO, cacheKey = t.path)
 }
 
 internal fun fmtDateTime(ms: Long, tzId: String = TimeZone.getDefault().id): String =

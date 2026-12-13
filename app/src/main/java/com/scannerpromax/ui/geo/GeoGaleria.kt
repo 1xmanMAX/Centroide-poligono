@@ -29,6 +29,22 @@ internal object GaleriaColumnas {
 
     /** Con muchas columnas la miniatura es muy pequeña: se ocultan los indicadores secundarios (fecha editada). */
     fun compacta(columnas: Int): Boolean = columnas >= 7
+
+    /** Ancho de referencia (dp) al que la preferencia guardada es literal (un teléfono normal). */
+    const val ANCHO_REF_DP = 400f
+    /** Tope de columnas en pantallas anchas (tabletas, horizontal). */
+    const val MAX_ANCHO = 14
+
+    /**
+     * Columnas REALES para un ancho de [anchoDp]: la preferencia [pref] (3–9, la del pellizco) es la de un teléfono de
+     * [ANCHO_REF_DP] y se escala con el ancho, así en horizontal o en una tableta las miniaturas mantienen su tamaño
+     * (más columnas) en vez de volverse enormes.
+     */
+    fun porAncho(anchoDp: Float, pref: Int): Int {
+        if (!anchoDp.isFinite() || anchoDp <= 0f) return clamp(pref)
+        val n = Math.round(clamp(pref) * anchoDp / ANCHO_REF_DP)
+        return n.coerceIn(MIN, maxOf(MAX_ANCHO, clamp(pref)))
+    }
 }
 
 /**

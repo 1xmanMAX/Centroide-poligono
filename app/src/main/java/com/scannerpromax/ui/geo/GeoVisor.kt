@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -113,10 +115,11 @@ import kotlin.math.roundToInt
 internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, onBack: () -> Unit, onBatch: (String) -> Unit = {}) {
     val store = container.geoPhotos
     val dbs by store.dbs.collectAsState()
+    val ocultas by store.ocultas.collectAsState()
     val db = dbs[pid] ?: run { Centered { Text("Proyecto no encontrado") }; return }
     val orden = remember(pid) { VisorOrden.ids(pid, fid, db.fotos) }
     val porId = db.fotos.associateBy { it.id }
-    val vivos = orden.filter { it in porId }
+    val vivos = orden.filter { it in porId && it !in ocultas }
     if (vivos.isEmpty()) { LaunchedEffect(Unit) { onBack() }; return }
     val pager = rememberPagerState(initialPage = vivos.indexOf(fid).coerceAtLeast(0)) { vivos.size }
     val page = pager.currentPage.coerceIn(0, vivos.size - 1)
@@ -130,6 +133,8 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
     var borrar by remember { mutableStateOf(false) }
     var exportar by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var deshacer by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(deshacer) { if (deshacer != null) { delay(5_500); deshacer = null } }
     val zooms = remember { mutableStateMapOf<String, ZoomState>() }
     val zoomed = zooms[m.id]?.zoomed == true
     // al cambiar de foto: la anterior vuelve a verse entera y con sello
@@ -160,16 +165,22 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val density = LocalDensity.current
         val alto = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        // en horizontal o en una tableta el panel va al LADO (a la derecha); en vertical, debajo
+        val lateral = visorPanelLateral(maxWidth.value, maxHeight.value)
+        val anchoPanel = with(density) { minOf(400.dp.toPx(), constraints.maxWidth * 0.45f) }
         val altoPanel = alto * 0.62f
+        val recorrido = if (lateral) anchoPanel else altoPanel
         fun soltar(v: Float) {
             val abrir = if (abs(v) > 600f) v < 0f else panel.value > 0.4f
             scope.launch { panel.animateTo(if (abrir) 1f else 0f) }
         }
-        val arrastre = rememberDraggableState { d -> scope.launch { panel.snapTo((panel.value - d / altoPanel).coerceIn(0f, 1f)) } }
-        // foto: ocupa la pantalla y sube al abrir el panel (se desplaza, no cambia de tamaño: no se vuelve a decodificar)
+        val arrastre = rememberDraggableState { d -> scope.launch { panel.snapTo((panel.value - d / recorrido).coerceIn(0f, 1f)) } }
+        // foto: ocupa la pantalla y se aparta al abrir el panel (se desplaza, no cambia de tamaño: no se vuelve a decodificar)
         Box(
             Modifier.fillMaxSize()
-                .graphicsLayer { translationY = -altoPanel * panel.value / 2f }
+                .graphicsLayer {
+                    if (lateral) translationX = -anchoPanel * panel.value / 2f else translationY = -altoPanel * panel.value / 2f
+                }
                 .draggable(arrastre, Orientation.Vertical, enabled = !zoomed, onDragStopped = { soltar(it) }),
         ) {
             HorizontalPager(
@@ -178,7 +189,8 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
             ) { i ->
                 val f = porId[vivos.getOrNull(i)] ?: return@HorizontalPager
                 val st = zooms.getOrPut(f.id) { ZoomState(maxScale = 6f) }
-                val file = if (!conSello && f.id == m.id) store.originalFile(f) else thumbFile(store, f)
+                val sinSello = if (!conSello && f.id == m.id) rememberCleanPreview(store, f) else null
+                val file = sinSello ?: thumbFile(store, f)
                 key(file.path, file.lastModified()) {
                     ZoomableFileImage(file, Modifier.fillMaxSize(), state = st, onTap = { chrome = !chrome }, cedeUnDedo = true)
                 }
@@ -186,10 +198,14 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
         }
         // panel de detalles (debajo de la foto)
         if (panel.value > 0f) Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(density) { (altoPanel * panel.value).toDp() })
-                .background(MaterialTheme.ui.groupedBackground),
+            (if (lateral) Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(with(density) { (anchoPanel * panel.value).toDp() }).statusBarsPadding()
+            else Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(density) { (altoPanel * panel.value).toDp() }))
+                .background(MaterialTheme.ui.groupedBackground).imePadding(),
         ) {
-            Box(
+            if (lateral) Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Detalles", color = MaterialTheme.ui.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                IconButton(onClick = { scope.launch { panel.animateTo(0f) } }) { Icon(AppIcons.Close, "Cerrar detalles", tint = MaterialTheme.ui.secondaryLabel) }
+            } else Box(
                 Modifier.fillMaxWidth().draggable(arrastre, Orientation.Vertical, onDragStopped = { soltar(it) }).padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.ui.tertiaryLabel)) }
@@ -215,7 +231,7 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más opciones", tint = Color.White) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.ui.elevated) {
-                        MenuEntrada(if (conSello) "Ver sin sello (original)" else "Ver con sello", AppIcons.Gallery) { menu = false; conSello = !conSello }
+                        MenuEntrada(if (conSello) "Ver sin sello" else "Ver con sello", AppIcons.Gallery) { menu = false; conSello = !conSello }
                         MenuEntrada("Detalles", AppIcons.Settings) { menu = false; scope.launch { panel.animateTo(1f) } }
                         MenuEntrada("Exportar esta foto", AppIcons.Export) { menu = false; exportar = m.id }
                         MenuEntrada("Ajustar encuadre", AppIcons.Scan) { menu = false; cropping = true }
@@ -239,8 +255,12 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
                     ).joinToString(" · ")
                     if (linea.isNotEmpty()) Text(linea, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
-                TextButton(onClick = { scope.launch { panel.animateTo(1f) } }) { Text("Detalles ▲", color = Color.White) }
+                TextButton(onClick = { scope.launch { panel.animateTo(1f) } }) { Text(if (lateral) "Detalles ▸" else "Detalles ▲", color = Color.White) }
             }
+        }
+        deshacer?.let { id ->
+            UndoBar("Foto eliminada", onUndo = { store.deshacerBorrado(listOf(id)); deshacer = null },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
         }
     }
     if (cropping) CropDialog(store, m, onDismiss = { cropping = false })
@@ -248,12 +268,13 @@ internal fun GeoVisorScreen(container: AppContainer, pid: String, fid: String, o
     if (borrar) AlertDialog(
         onDismissRequest = { borrar = false },
         title = { Text("¿Eliminar ${m.codigo}?") },
-        text = { Text("Se borran la foto con sello y el original. Los números de las demás fotos no cambian.") },
+        text = { Text("Se borran la foto con sello y el original (puedes deshacerlo unos segundos). Los números de las demás fotos no cambian.") },
         confirmButton = {
             TextButton(onClick = {
                 borrar = false
                 val id = m.id
-                scope.launch { store.deletePhoto(pid, id); if (vivos.size <= 1) onBack() }
+                store.borrarConDeshacer(pid, listOf(id))
+                deshacer = id
             }) { Text("Eliminar", color = MaterialTheme.ui.red) }
         },
         dismissButton = { TextButton(onClick = { borrar = false }) { Text("Cancelar") } },
@@ -380,8 +401,11 @@ private fun DetallesPanel(
             val mapa by produceState<android.graphics.Bitmap?>(null, m.id, fx) {
                 value = withContext(Dispatchers.IO) { runCatching { MapRenderer.render(fx, m.headingDeg, 720, 320, 16, store.tiles).bitmap }.getOrNull() }
             }
-            mapa?.let { b ->
-                Image(b.asImageBitmap(), contentDescription = "Mapa", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(720f / 320f).clip(RoundedCornerShape(10.dp)))
+            // hueco fijo: el panel no «salta» mientras se dibuja (sin conexión sale el panel de coordenadas)
+            Box(Modifier.fillMaxWidth().aspectRatio(720f / 320f).clip(RoundedCornerShape(10.dp)).background(ui.fill), contentAlignment = Alignment.Center) {
+                val b = mapa
+                if (b != null) Image(b.asImageBitmap(), contentDescription = "Mapa", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Text("Cargando mapa…", color = ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = {
                 runCatching {
@@ -416,7 +440,7 @@ private fun DetallesPanel(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(conSello, { onConSello(true) }, { Text("Con sello") })
-            FilterChip(!conSello, { onConSello(false) }, { Text("Sin sello (original)") })
+            FilterChip(!conSello, { onConSello(false) }, { Text("Sin sello") })
             TextButton(onClick = onCrop) { Text("Ajustar encuadre", color = ui.accent) }
         }
         m.loteId?.let { l -> TextButton(onClick = { onBatch(l) }) { Text("Datos del lote…", color = ui.accent) } }
@@ -469,4 +493,33 @@ private fun EstadoFoto(store: GeoPhotoStore, db: ProyectoDb, m: GeoPhotoMeta, on
         }
         if (opciones.isEmpty() && m.incidenciaId == null) Text("Elige «+ Nueva incidencia» (tipo, fin… se editan en Incidencias).", color = ui.secondaryLabel, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** ¿Panel de detalles al lado? En horizontal o con ≥ 600 dp de ancho (tabletas, plegables abiertos). */
+internal fun visorPanelLateral(anchoDp: Float, altoDp: Float): Boolean = anchoDp >= 600f || anchoDp > altoDp
+
+/**
+ * Foto final SIN sello para el visor (el original con el recorte de la foto aplicado, como saldrá en el ZIP), en una
+ * caché temporal; null mientras se prepara (se ve la de con sello).
+ */
+@Composable
+private fun rememberCleanPreview(store: GeoPhotoStore, m: GeoPhotoMeta): File? {
+    val ctx = LocalContext.current
+    val r = m.recorte?.takeUnless { it.isFull }
+    if (r == null) return store.originalFile(m)
+    val clean by produceState<File?>(null, m.id, r) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val f = File(ctx.cacheDir, "geo_clean/${m.id}_${r.hashCode()}.jpg")
+                if (!f.isFile) {
+                    f.parentFile?.listFiles()?.filter { it.name.startsWith(m.id + "_") }?.forEach { it.delete() }
+                    f.parentFile?.mkdirs()
+                    val bmp = store.decodeFinal(m, 3000)
+                    try { f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) } } finally { bmp.recycle() }
+                }
+                f
+            }.getOrNull()
+        }
+    }
+    return clean
 }

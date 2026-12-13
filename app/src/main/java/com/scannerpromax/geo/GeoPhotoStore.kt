@@ -1001,6 +1001,36 @@ class GeoPhotoStore(private val context: Context) {
     /** Oculta el aviso de «Volver a estampar» ya terminado. */
     fun clearRestampProgress() { if (_restampProgress.value?.finished == true) _restampProgress.value = null }
 
+    private val _ocultas = MutableStateFlow<Set<String>>(emptySet())
+    /** Fotos «eliminadas» que aún se pueden recuperar con Deshacer: las pantallas no las muestran. */
+    val ocultas: StateFlow<Set<String>> = _ocultas.asStateFlow()
+    private val borrados = ConcurrentHashMap<String, Job>()
+
+    /**
+     * Elimina [ids] con DESHACER: se ocultan al momento y se borran de verdad pasados [esperaMs] (en el ámbito del
+     * almacén: aunque se salga de la pantalla). Si el proceso muere antes, las fotos siguen ahí (nunca se pierde una
+     * foto por un borrado que se quería deshacer).
+     */
+    fun borrarConDeshacer(pid: String, ids: Collection<String>, esperaMs: Long = 6_000L) {
+        if (ids.isEmpty()) return
+        val set = ids.toSet()
+        _ocultas.update { it + set }
+        val job = background.launch {
+            kotlinx.coroutines.delay(esperaMs)
+            for (id in set) runCatching { deletePhoto(pid, id) }
+            _ocultas.update { it - set }
+        }
+        for (id in set) borrados[id] = job
+        job.invokeOnCompletion { set.forEach { id -> borrados.remove(id, job) } }
+    }
+
+    /** Deshacer: las fotos vuelven (si aún no se borraron). */
+    fun deshacerBorrado(ids: Collection<String>) {
+        val jobsToCancel = ids.mapNotNull { borrados.remove(it) }.toSet()
+        jobsToCancel.forEach { it.cancel() }
+        _ocultas.update { it - ids.toSet() }
+    }
+
     suspend fun deletePhoto(pid: String, fid: String) {
         jobs[fid]?.cancelAndJoin()
         edit(pid) { db -> db.copy(fotos = db.fotos.filterNot { it.id == fid }) }
