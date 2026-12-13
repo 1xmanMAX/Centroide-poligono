@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.export
 
+import androidx.compose.runtime.SideEffect
 import com.scannerpromax.ui.review.UserError
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
@@ -233,6 +234,12 @@ fun ExportScreen(
     var lastSaved by remember { mutableStateOf<String?>(null) }
     // Lo último guardado (Uris de MediaStore) para ofrecer "Abrir" y "Compartir" en la tarjeta de éxito.
     var savedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // B38: la tarjeta «Guardado…» describe la ÚLTIMA exportación; si cambian las opciones deja de ser cierta.
+    var savedFor by remember { mutableStateOf<List<Any?>?>(null) }
+    val optionsNow = listOf(kind, pageSize, quality, imageFormat, textMode, textPlacement, usePassword, optimizeSize, pageIds)
+    if (savedFor != null && savedFor != optionsNow && lastSaved != null) {
+        SideEffect { lastSaved = null; savedUris = emptyList(); savedFor = null }
+    }
     var savedMime by remember { mutableStateOf("application/pdf") }
     var seenDoc by remember { mutableStateOf(false) }
     // PDF ya generado con las mismas opciones: compartir y guardar no lo regeneran.
@@ -256,6 +263,8 @@ fun ExportScreen(
             pageSize = s.pdfPageSize
             quality = s.exportQuality
             textMode = s.pdfTextMode
+            // B37: último formato usado (PDF / imágenes / texto / Word) y formato de imagen.
+            ExportMemory.load(context)?.let { (k, f) -> kind = k; if (f != null) imageFormat = f }
             defaultsLoaded = true
         }
     }
@@ -383,6 +392,7 @@ fun ExportScreen(
                             savedUris = listOf(uri)
                             savedMime = "application/pdf"
                             lastSaved = "PDF guardado en Descargas/EscanerProMax"
+                            savedFor = optionsNow
                             toast(
                                 when {
                                     built.missingText > 0 -> "PDF guardado. ${missingTextMessage(built.missingText)}"
@@ -407,6 +417,7 @@ fun ExportScreen(
                             savedUris = container.imageExporter.saveToGallery(files, imageFormat, quality, name)
                             savedMime = imageFormat.mime
                             lastSaved = "${files.size} ${if (files.size == 1) "imagen guardada" else "imágenes guardadas"} en Galería (EscanerProMax)"
+                            savedFor = optionsNow
                             toast("Guardado en la Galería")
                         } else {
                             val out = container.imageExporter.exportToCache(files, imageFormat, quality, name)
@@ -429,12 +440,14 @@ fun ExportScreen(
                             savedUris = listOf(uri)
                             savedMime = format.mime
                             lastSaved = "${format.label} guardado en Descargas/EscanerProMax"
+                            savedFor = optionsNow
                             toast("Guardado en Descargas")
                         } else {
                             context.startActivity(container.imageExporter.shareChooser(listOf(file), format.mime, "Compartir texto"))
                         }
                     }
                 }
+                ExportMemory.save(context, kind, imageFormat)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -500,9 +513,9 @@ fun ExportScreen(
 
     val d = doc
     val estimate: Long? = d?.takeIf { it.pages.isNotEmpty() }?.let { dd ->
-        remember(dd, quality, kind, imageFormat, textMode, textPlacement, aiPages) {
+        remember(dd, quality, kind, imageFormat, textMode, textPlacement, aiPages, optimizeSize) {
             when (kind) {
-                ExportKind.PDF -> estimatePdfBytes(dd, quality, textMode, container.deviceTier.maxWorkingPixels, aiPages)
+                ExportKind.PDF -> estimatePdfBytes(dd, quality, textMode, container.deviceTier.maxWorkingPixels, aiPages, optimizeSize)
                 ExportKind.IMAGES -> estimateBytes(dd, quality, imageFormat, container.deviceTier.maxWorkingPixels)
                 ExportKind.TXT -> estimateTextChars(dd) + 64L
                 ExportKind.DOCX -> estimateTextChars(dd) / 3 + 3_000L
@@ -682,7 +695,7 @@ internal fun ExportSheetContent(
     }
 
     // Fondo atenuado detrás de la hoja (simula la pantalla anterior) y la hoja con esquinas de 14 dp.
-    Box(Modifier.fillMaxSize().background(if (ui.isDark) Color(0xFF1C1C1E) else Color(0xFF1C1C1E))) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
         Column(
             Modifier
                 // B1/B3: insets laterales y hoja centrada con ancho máximo en tablets / horizontal.
@@ -1048,7 +1061,17 @@ private fun estimateTextChars(doc: Document): Long =
     doc.pages.sumOf { p -> (p.ocrEditedText ?: p.ocrText)?.length?.toLong() ?: 1_800L }
 
 /** PDF: imágenes (si el modo las lleva) + capa de texto + páginas de texto + fuente incrustada. */
-private fun estimatePdfBytes(doc: Document, quality: ExportQuality, mode: PdfTextMode, maxPixels: Int, aiPages: Int = 0): Long {
+internal fun estimatePdfBytes(doc: Document, quality: ExportQuality, mode: PdfTextMode, maxPixels: Int, aiPages: Int = 0, optimize: Boolean = false): Long {
+    val raw = estimatePdfBytesRaw(doc, quality, mode, maxPixels, aiPages)
+    if (!optimize || !mode.hasImages) return raw
+    // B36: «Optimizar tamaño» (pdfsqueeze) recomprime las imágenes en color/gris; las de 1 bit apenas cambian.
+    val n = doc.pages.size.coerceAtLeast(1)
+    val binary = doc.pages.count { it.edits.filter == FilterType.BLACK_WHITE || it.edits.filter == FilterType.ECO_INK }
+    val factor = (binary * 0.97 + (n - binary) * 0.8) / n
+    return (raw * factor).toLong()
+}
+
+private fun estimatePdfBytesRaw(doc: Document, quality: ExportQuality, mode: PdfTextMode, maxPixels: Int, aiPages: Int): Long {
     val chars = estimateTextChars(doc)
     if (mode == PdfTextMode.RECONSTRUIDO) {
         // Páginas reconstruidas: texto vectorial + fuentes + recortes (~15 % de la imagen); el resto, imagen entera.
@@ -1101,3 +1124,19 @@ private fun formatBytes(b: Long): String = when {
     else -> "$b B"
 }
 
+/** B37: recuerda el último tipo de exportación (y formato de imagen) entre usos de la pantalla. */
+internal object ExportMemory {
+    private const val PREFS = "export_memory"
+    fun load(context: android.content.Context): Pair<ExportKind, ImageFormat?>? = runCatching {
+        val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        val k = p.getString("kind", null)?.let { n -> ExportKind.entries.firstOrNull { it.name == n } } ?: return null
+        k to p.getString("imageFormat", null)?.let { n -> ImageFormat.entries.firstOrNull { it.name == n } }
+    }.getOrNull()
+
+    fun save(context: android.content.Context, kind: ExportKind, imageFormat: ImageFormat) {
+        runCatching {
+            context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+                .putString("kind", kind.name).putString("imageFormat", imageFormat.name).apply()
+        }
+    }
+}
