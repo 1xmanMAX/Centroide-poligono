@@ -1,5 +1,13 @@
 package com.scannerpromax.ui.export
 
+import com.scannerpromax.ui.review.UserError
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
@@ -430,7 +438,7 @@ fun ExportScreen(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                toast("No se pudo exportar: ${t.message ?: "error desconocido"}")
+                toast(UserError.message(t, "No se pudo exportar"))
             } finally {
                 progressFlow.value = null
                 job = null
@@ -677,7 +685,12 @@ internal fun ExportSheetContent(
     Box(Modifier.fillMaxSize().background(if (ui.isDark) Color(0xFF1C1C1E) else Color(0xFF1C1C1E))) {
         Column(
             Modifier
-                .fillMaxSize()
+                // B1/B3: insets laterales y hoja centrada con ancho máximo en tablets / horizontal.
+                .align(Alignment.TopCenter)
+                .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(top = 10.dp)
                 .clip(SheetShape)

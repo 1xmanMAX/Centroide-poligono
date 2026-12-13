@@ -1,5 +1,10 @@
 package com.scannerpromax.ui.review
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -459,7 +464,7 @@ fun ReviewScreen(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                toast("No se pudieron unir: ${t.message ?: "error"}")
+                toast(UserError.message(t, "No se pudieron unir los documentos"))
             } finally {
                 bulkProgress = null
                 bulkJob = null
@@ -900,7 +905,7 @@ internal fun ReviewContent(
             horizontalPadding = pad,
         ) {
             Box {
-                IconCircleButton(AppIcons.More, "Más opciones del documento", { docMenu = true }, size = 36.dp, iconSize = 18.dp, enabled = title != null)
+                IconCircleButton(AppIcons.More, "Más opciones del documento", { docMenu = true }, Modifier.minimumInteractiveComponentSize(), size = 36.dp, iconSize = 18.dp, enabled = title != null)
                 MoreMenu(expanded = docMenu, onDismissRequest = { docMenu = false }, groups = docMenuGroups, width = 280.dp)
             }
         }
@@ -908,13 +913,13 @@ internal fun ReviewContent(
 
     Box(Modifier.fillMaxSize().background(ui.groupedBackground)) {
         when {
-            loading -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            loading -> Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 header(20.dp)
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ui.secondaryLabel, strokeWidth = 3.dp)
                 }
             }
-            showEmpty -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            showEmpty -> Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 header(20.dp)
                 EmptyMessage(
                     title = "Este documento está vacío",
@@ -938,6 +943,8 @@ internal fun ReviewContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
+                    // B1: en horizontal, el notch / la barra de navegación lateral no tapan la rejilla.
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 20.dp)
                     .then(gridGestures),
             ) {
@@ -1124,7 +1131,7 @@ internal fun SelectionHeader(
             Spacer(Modifier.weight(1f))
             if (menuGroups.isNotEmpty()) {
                 Box {
-                    IconCircleButton(AppIcons.More, "Más opciones de las páginas seleccionadas", { menu = true }, size = 32.dp, iconSize = 16.dp)
+                    IconCircleButton(AppIcons.More, "Más opciones de las páginas seleccionadas", { menu = true }, Modifier.minimumInteractiveComponentSize(), size = 32.dp, iconSize = 16.dp)
                     MoreMenu(expanded = menu, onDismissRequest = { menu = false }, groups = menuGroups, width = 280.dp)
                 }
                 Spacer(Modifier.width(4.dp))
@@ -1261,8 +1268,11 @@ internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, n
     // Miniatura = reducción del procesado ACTUAL (misma imagen que el visor y la exportación). Se elige en segundo
     // plano; si falta o es de otra versión de las ediciones, se regenera desde el procesado (nunca se muestra el
     // original sin procesar mientras tanto, salvo que el procesado no se pueda generar).
+    // B16: «resuelto» = ya se buscó la miniatura; sin modelo tras resolver, o si Coil falla, se muestra el error.
+    var resolved by remember(page.id) { mutableStateOf(false) }
     val model by produceState<VersionedFile?>(initialValue = null, page.id, page.thumbFile, page.processedFile, page.edits) {
         value = withContext(Dispatchers.IO) { repo.displayThumb(docId, page) }
+        if (value != null) resolved = true
         if (withContext(Dispatchers.IO) { repo.thumbFile(docId, page) } == null) {
             val ok = runCatching { repo.processedFile(docId, page) }.isSuccess
             value = withContext(Dispatchers.IO) {
@@ -1272,6 +1282,7 @@ internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, n
             // Miniatura antigua (480 px) regenerada en el mismo archivo: nueva versión -> nueva clave de caché.
             value = withContext(Dispatchers.IO) { repo.displayThumb(docId, page) }
         }
+        resolved = true
     }
     // Miniatura nítida: Coil decodifica al tamaño REAL de la celda en píxeles, tomado de las restricciones del
     // AsyncImage. Clave de caché con la versión del archivo.
@@ -1284,13 +1295,30 @@ internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, n
                 .build()
         }
     }
-    AsyncImage(
-        model = request,
-        contentDescription = "Página $number",
-        contentScale = ContentScale.Fit,
-        filterQuality = FilterQuality.High,
-        modifier = modifier,
-    )
+    var loaded by remember(model?.cacheKey) { mutableStateOf(false) }
+    var failed by remember(model?.cacheKey) { mutableStateOf(false) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AsyncImage(
+            model = request,
+            contentDescription = "Página $number",
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.High,
+            onSuccess = { loaded = true; failed = false },
+            onError = { failed = true },
+            modifier = Modifier.matchParentSize(),
+        )
+        val ui = MaterialTheme.ui
+        when {
+            failed || (resolved && model == null) -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+            ) {
+                Icon(AppIcons.Warning, null, tint = ui.orange, modifier = Modifier.size(22.dp))
+                Text("No se pudo cargar", style = MaterialTheme.typography.labelSmall, color = ui.secondaryLabel)
+            }
+            !loaded -> CircularProgressIndicator(Modifier.size(20.dp), color = ui.secondaryLabel, strokeWidth = 2.dp)
+        }
+    }
 }
 
 /** Hoja "Filtro para todas las páginas". [onApply] recibe el filtro y si quitar rayas (null = no tocar). */

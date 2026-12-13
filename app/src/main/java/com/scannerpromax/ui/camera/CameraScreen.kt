@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.camera
 
+import com.scannerpromax.ui.review.UserError
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -481,7 +482,7 @@ private fun CameraContent(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                toast("No se pudo procesar: ${t.message ?: "error desconocido"}")
+                toast(UserError.message(t, "No se pudo procesar la foto"))
             } finally {
                 pendingJobs--
             }
@@ -745,6 +746,8 @@ private fun CameraContent(
                 uris.chunked(2).forEach { pair ->
                     launchJob { processor.importIdCard(ensureDoc(m), pair, filter, extraEdits(m)) }
                 }
+                // B12: explicar cómo se emparejan (el orden de selección decide anverso/reverso).
+                toast(idCardGalleryNotice(uris.size))
             }
             else -> launchJob { container.documents.addPagesFromUris(ensureDoc(m), uris, mode = m) }
         }
@@ -1145,4 +1148,12 @@ private suspend fun replaceWithNew(container: AppContainer, docId: String, oldPa
     val order = doc.pages.map { it.id }.filter { it !in added }.flatMap { if (it == oldPageId) added + it else listOf(it) }
     container.documents.reorderPages(docId, order)
     container.documents.deletePage(docId, oldPageId)
+}
+
+/** B12: aviso al importar DNI desde la galería: cómo se emparejan las imágenes (en orden de selección). */
+internal fun idCardGalleryNotice(count: Int): String = when {
+    count <= 1 -> "Se añade solo una cara. Elige dos imágenes (anverso y reverso) para unirlas en una hoja."
+    count == 2 -> "La 1.ª imagen se usa como anverso y la 2.ª como reverso."
+    count % 2 == 0 -> "Se forman ${count / 2} tarjetas: cada par de imágenes, en el orden elegido, es anverso + reverso."
+    else -> "Se forman ${count / 2} tarjetas en el orden elegido; la última imagen queda sola."
 }

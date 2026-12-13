@@ -331,7 +331,7 @@ internal fun PageViewerDialog(
                         val layout = DocLayoutFiles.read(src, w, h) ?: throw java.io.IOException("La maquetación de la IA es de otra versión de la página")
                         reconstructor.renderPreview(layout, src, binaryHintFor(page.edits.filter), out)
                     }
-                }.onFailure { rebuildError = it.message ?: "No se pudo reconstruir la página" }.getOrNull()
+                }.onFailure { rebuildError = UserError.message(it, "No se pudo reconstruir la página") }.getOrNull()
             }
             if (showRebuilt && hasLayout && f != null) {
                 val r = rebuilt

@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.camera
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -250,7 +251,7 @@ internal fun CameraGlassButton(
         icon = icon,
         contentDescription = contentDescription,
         onClick = onClick,
-        modifier = modifier.cameraUpright(),
+        modifier = modifier.minimumInteractiveComponentSize().cameraUpright(),
         size = 40.dp,
         iconSize = iconSize,
         containerColor = if (highlighted) CameraYellow else Glass,
@@ -754,6 +755,6 @@ internal fun PermissionScreen(
                 )
             }
         }
-        IconCircleButton(AppIcons.Close, "Cerrar", onBack, Modifier.padding(12.dp), iconSize = 18.dp)
+        IconCircleButton(AppIcons.Close, "Cerrar", onBack, Modifier.padding(8.dp).minimumInteractiveComponentSize(), iconSize = 18.dp)
     }
 }

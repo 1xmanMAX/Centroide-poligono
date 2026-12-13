@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.editor
 
+import com.scannerpromax.ui.review.UserError
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.runtime.Stable
@@ -271,7 +272,7 @@ internal class EditorSession(
                 throw c
             } catch (t: Throwable) {
                 Log.e(TAG, "No se pudo abrir la página", t)
-                loadError = t.message ?: "No se pudo abrir la página"
+                loadError = UserError.message(t, "No se pudo abrir la página")
                 loading = false
             }
         }

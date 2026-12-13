@@ -30,3 +30,12 @@ class IdCardGuideTest {
         check(300f, 120f)
     }
 }
+
+class IdCardGalleryNoticeTest {
+    @org.junit.Test fun avisos() {
+        org.junit.Assert.assertTrue(idCardGalleryNotice(1).contains("una cara"))
+        org.junit.Assert.assertTrue(idCardGalleryNotice(2).contains("anverso"))
+        org.junit.Assert.assertTrue(idCardGalleryNotice(4).contains("2 tarjetas"))
+        org.junit.Assert.assertTrue(idCardGalleryNotice(5).contains("queda sola"))
+    }
+}

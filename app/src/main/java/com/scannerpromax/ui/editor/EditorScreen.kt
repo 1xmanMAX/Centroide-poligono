@@ -163,7 +163,7 @@ internal enum class EditorTool(val label: String, val icon: ImageVector) {
     CROP("Recortar", AppIcons.Crop),
     FILTERS("Filtros", AppIcons.Filters),
     CLEAN("Limpiar", AppIcons.Clean),
-    ROTATE("Rotar", AppIcons.Rotate),
+    ROTATE("Girar", AppIcons.Rotate),
     PHOTOS("Imágenes", AppIcons.Gallery),
 }
 

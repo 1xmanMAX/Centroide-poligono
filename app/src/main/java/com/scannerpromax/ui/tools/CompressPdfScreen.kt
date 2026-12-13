@@ -1,5 +1,13 @@
 package com.scannerpromax.ui.tools
 
+import com.scannerpromax.ui.review.UserError
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -225,7 +233,7 @@ fun CompressPdfScreen(container: AppContainer, initialUri: Uri?, onBack: () -> U
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                error = t.message ?: "No se pudo comprimir el PDF."
+                error = UserError.message(t, "No se pudo comprimir el PDF.")
             } finally {
                 progress = null
                 job = null
@@ -244,7 +252,7 @@ fun CompressPdfScreen(container: AppContainer, initialUri: Uri?, onBack: () -> U
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                snackbar.showSnackbar(t.message ?: "No se pudo guardar")
+                snackbar.showSnackbar(UserError.message(t, "No se pudo guardar"))
             } finally {
                 saving = false
             }
@@ -333,7 +341,8 @@ internal fun CompressContent(
     val ui = MaterialTheme.ui
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(ui.groupedBackground)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        // B1/B3: insets laterales y columna centrada con ancho máximo en tablets / horizontal.
+        Column(Modifier.align(Alignment.TopCenter).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).widthIn(max = 640.dp).fillMaxWidth().statusBarsPadding()) {
             LargeTitleHeader(
                 title = "Comprimir PDF",
                 backLabel = "Documentos",
@@ -342,7 +351,7 @@ internal fun CompressContent(
             ) {
                 if (hasFile) {
                     Box {
-                        IconCircleButton(AppIcons.More, "Más opciones", { menu = true }, size = 36.dp, iconSize = 18.dp)
+                        IconCircleButton(AppIcons.More, "Más opciones", { menu = true }, Modifier.minimumInteractiveComponentSize(), size = 36.dp, iconSize = 18.dp)
                         MoreMenu(
                             expanded = menu,
                             onDismissRequest = { menu = false },

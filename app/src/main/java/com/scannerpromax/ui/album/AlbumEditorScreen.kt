@@ -1,5 +1,7 @@
 package com.scannerpromax.ui.album
 
+import com.scannerpromax.ui.review.UserError
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.widget.Toast
@@ -248,7 +250,7 @@ internal fun AlbumEditorScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                toast(t.message ?: "Ocurrió un error")
+                toast(UserError.message(t, "Ocurrió un error"))
             } finally {
                 busy = null; busyJob = null
             }
@@ -432,7 +434,7 @@ internal fun AlbumEditorScreen(
         Column(Modifier.fillMaxSize()) {
             // ---------------------------------------------------------- barra superior
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconCircleButton(AppIcons.Back, "Atrás", onClick = exit)
+                IconCircleButton(AppIcons.Back, "Atrás", onClick = exit, modifier = Modifier.minimumInteractiveComponentSize())
                 Text(
                     a?.title ?: "Álbum",
                     style = MaterialTheme.typography.titleMedium,
@@ -443,11 +445,11 @@ internal fun AlbumEditorScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clickable(role = Role.Button, onClickLabel = "Renombrar") { showRename = true },
                 )
                 @Suppress("UNUSED_EXPRESSION") historyTick
-                IconCircleButton(AppIcons.Undo, "Deshacer", onClick = { restore(history?.undo()) }, enabled = history?.canUndo == true)
+                IconCircleButton(AppIcons.Undo, "Deshacer", onClick = { restore(history?.undo()) }, modifier = Modifier.minimumInteractiveComponentSize(), enabled = history?.canUndo == true)
                 Spacer(Modifier.width(8.dp))
-                IconCircleButton(AppIcons.Redo, "Rehacer", onClick = { restore(history?.redo()) }, enabled = history?.canRedo == true)
+                IconCircleButton(AppIcons.Redo, "Rehacer", onClick = { restore(history?.redo()) }, modifier = Modifier.minimumInteractiveComponentSize(), enabled = history?.canRedo == true)
                 Spacer(Modifier.width(8.dp))
-                IconCircleButton(AppIcons.Export, "Exportar", onClick = { showExport = true }, containerColor = ui.accent, contentColor = ui.onAccent, enabled = pages.isNotEmpty())
+                IconCircleButton(AppIcons.Export, "Exportar", onClick = { showExport = true }, modifier = Modifier.minimumInteractiveComponentSize(), containerColor = ui.accent, contentColor = ui.onAccent, enabled = pages.isNotEmpty())
             }
 
             if (wide) {
