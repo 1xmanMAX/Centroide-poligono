@@ -26,6 +26,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** FragmentActivity (y no ComponentActivity): BiometricPrompt de la Bóveda la necesita. */
@@ -48,12 +49,18 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (savedInstanceState == null) handleIntent(intent)
         val container = app.container
         val perf = PerfConfig.from(this, container.deviceTier)
+        // Vista y orden de Inicio leídos detrás del splash: Inicio aparece ya con la vista elegida.
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.scannerpromax.ui.home.HomePrefsRepository(applicationContext).prefs.first() }
+        }
         setContent {
             // Flow recordado: SettingsRepository.settings crea un Flow nuevo en cada acceso y collectAsState
             // reiniciaba la recolección (lectura de DataStore) en cada recomposición.
             val settingsFlow = remember { container.settings.settings }
             val initial = remember { app.initialSettings ?: AppSettings() }
             val settings = settingsFlow.collectAsStateWithLifecycle(initialValue = initial).value
+            // Las pantallas de Ajustes arrancan con estos valores (sin un frame con los de por defecto).
+            com.scannerpromax.ui.settings.LatestSettings.value = settings
             val ready by app.ready.collectAsStateWithLifecycle()
             CompositionLocalProvider(LocalPerf provides perf) {
                 EscanerTheme(darkTheme = settings.darkTheme, accent = settings.accent, pureBlack = settings.pureBlack) {

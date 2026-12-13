@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,8 +105,24 @@ fun SettingsScreen(
     // Flow recordado: SettingsRepository.settings devuelve un Flow nuevo en cada acceso y collectAsState
     // reiniciaba la recolección en cada recomposición.
     val settingsFlow = remember(container) { container.settings.settings }
-    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = LatestSettings.orDefault())
     val about = remember(container) { aboutInfo(container, context) }
+    // Valores reales en las filas (no textos fijos).
+    val modelStates by container.models.states.collectAsStateWithLifecycle()
+    val recognition = recognitionSummary(modelStates[com.scannerpromax.ai.ModelCatalog.FAST_READER.id])
+    val cloud = remember(settings) {
+        val on = com.scannerpromax.ai.cloud.CloudProviderId.entries.any { id ->
+            settings.cloudConsent(id) && runCatching { container.cloudKeys.get(id) }.getOrNull() != null
+        }
+        if (on) "Activada" else "Desactivada"
+    }
+    val vaultState by container.vault.store.state.collectAsStateWithLifecycle()
+    val vaultValue = remember(vaultState) {
+        when (vaultState) {
+            com.scannerpromax.vault.VaultState.NOT_CREATED -> "Sin crear"
+            else -> if (container.vault.store.config().allowDeviceCredential) "Huella o PIN" else "Solo huella"
+        }
+    }
 
     SettingsContent(
         settings = settings,
@@ -114,7 +133,22 @@ fun SettingsScreen(
         onOpenAiModels = onOpenAiModels,
         onOpenCloudAi = onOpenCloudAi,
         onOpenVault = onOpenVault,
+        recognitionValue = recognition,
+        cloudValue = cloud,
+        vaultValue = vaultValue,
+        licenseText = { runCatching { context.assets.open("licenses/pdfsqueeze-LICENSE.txt").bufferedReader().use { it.readText() } }.getOrNull() },
     )
+}
+
+/** Valor de la fila «Reconocimiento»: estado real del lector Indra. */
+internal fun recognitionSummary(state: com.scannerpromax.ai.ModelState?): String = when (state) {
+    is com.scannerpromax.ai.ModelState.Ready -> if (state.warning != null) "Indra · revisar" else "Indra · listo"
+    is com.scannerpromax.ai.ModelState.Downloading -> "Descargando ${(state.fraction * 100).toInt()} %"
+    is com.scannerpromax.ai.ModelState.Queued -> if (state.waitingForNetwork) "Esperando Wi-Fi" else "En cola"
+    is com.scannerpromax.ai.ModelState.Verifying -> "Comprobando…"
+    is com.scannerpromax.ai.ModelState.Failed -> "Error en la descarga"
+    is com.scannerpromax.ai.ModelState.Paused -> "En pausa"
+    com.scannerpromax.ai.ModelState.NotDownloaded, null -> "Sin descargar"
 }
 
 /** Contenido de Ajustes sin el contenedor (lo usan [SettingsScreen] y las capturas de prueba). */
@@ -130,14 +164,353 @@ internal fun SettingsContent(
     /** Diagnóstico de Ajustes › Rendimiento (procesador, núcleos, hilos, aceleradores, tiempos de la última página). */
     perfInfo: () -> List<Pair<String, String>> = { emptyList() },
     onOpenVault: (() -> Unit)? = null,
+    recognitionValue: String = "Indra",
+    cloudValue: String = "Opcional",
+    vaultValue: String = "Huella o PIN",
+    /** Texto de la licencia de pdfsqueeze (se lee al abrirla). */
+    licenseText: () -> String? = { null },
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
     var page by rememberSaveable { mutableStateOf(initialPage) }
     var picker by remember { mutableStateOf<Picker?>(null) }
-    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
+    var showLicense by remember { mutableStateOf(false) }
+    // Posición de desplazamiento de cada página: al volver de una subpágina, Ajustes sigue donde estaba.
+    val scrolls = SettingsPage.entries.associateWith { p ->
+        key(p) { rememberSaveable(saver = androidx.compose.foundation.ScrollState.Saver) { androidx.compose.foundation.ScrollState(0) } }
+    }
+    val twoPane = com.scannerpromax.ui.components.windowSize().isExpandedWidth
+    // En pantalla expandida (tablet, plegable abierto) Ajustes es lista + detalle: la subpágina se abre a la derecha.
+    val subBack: (() -> Unit)? = if (twoPane) null else { { page = SettingsPage.MAIN } }
+    BackHandler(enabled = !twoPane && page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
 
-    AnimatedContent(
+    @Composable
+    fun Page(current: SettingsPage) {
+    when (current) {
+        SettingsPage.MAIN -> SettingsPageScaffold(title = "Ajustes", backLabel = "Documentos", onBack = onBack, scroll = scrolls.getValue(SettingsPage.MAIN)) {
+            InsetGroup(header = "Apariencia") {
+                item {
+                    NavigationRow(
+                        "Tema y color",
+                        icon = AppIcons.Palette,
+                        iconTint = ui.accent,
+                        value = appearanceSummary(settings),
+                        onClick = { page = SettingsPage.APPEARANCE },
+                    )
+                }
+            }
+            InsetGroup(header = "Escaneo") {
+                item {
+                    NavigationRow(
+                        "Filtro por defecto",
+                        icon = AppIcons.FilterHalf,
+                        iconTint = ui.accent,
+                        value = settings.defaultFilter.uiFilter.label,
+                        onClick = { picker = Picker.FILTER },
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "Tamaño del DNI en la hoja",
+                        icon = AppIcons.Page,
+                        iconTint = SystemBlue,
+                        value = settings.idCardSize.label,
+                        subtitle = "Las dos caras en la hoja A4",
+                        onClick = { picker = Picker.ID_CARD_SIZE },
+                    )
+                }
+                item {
+                    ToggleRow(
+                        "Captura automática",
+                        subtitle = "Dispara sola con el documento quieto y enfocado",
+                        icon = AppIcons.Bolt,
+                        iconTint = SystemOrange,
+                        checked = settings.autoCapture,
+                        onCheckedChange = { v -> onUpdate { it.copy(autoCapture = v) } },
+                    )
+                }
+                item {
+                    ToggleRow(
+                        "Encuadre IA",
+                        subtitle = "Una red neuronal (sin conexión) confirma o corrige el recorte",
+                        icon = AppIcons.Crop,
+                        iconTint = SystemGreen,
+                        checked = settings.neuralFraming,
+                        onCheckedChange = { v -> onUpdate { it.copy(neuralFraming = v) } },
+                    )
+                }
+                item {
+                    ToggleRow(
+                        "Corregir distorsión de la lente",
+                        subtitle = "Endereza líneas curvadas cerca de los bordes y quita franjas de color",
+                        icon = AppIcons.Wand,
+                        iconTint = SystemBlue,
+                        checked = settings.lensCorrection,
+                        onCheckedChange = { v -> onUpdate { it.copy(lensCorrection = v) } },
+                    )
+                }
+                item {
+                    ToggleRow(
+                        "Quitar rayas sueltas",
+                        subtitle = "Limpia dobleces, bolígrafo y bordes en las páginas nuevas",
+                        icon = AppIcons.Eraser,
+                        iconTint = SystemPurple,
+                        checked = settings.autoRemoveLines,
+                        onCheckedChange = { v -> onUpdate { it.copy(autoRemoveLines = v) } },
+                    )
+                }
+                item {
+                    ToggleRow(
+                        "Usar la cámara del teléfono",
+                        subtitle = "Abre la cámara del sistema (HDR y nitidez del fabricante)",
+                        icon = AppIcons.Camera,
+                        iconTint = SystemGray,
+                        checked = settings.useSystemCamera,
+                        onCheckedChange = { v -> onUpdate { it.copy(useSystemCamera = v) } },
+                    )
+                }
+            }
+            InsetGroup(header = "Inteligencia artificial") {
+                item {
+                    NavigationRow(
+                        "Reconocimiento",
+                        icon = AppIcons.Text,
+                        iconTint = SystemBlue,
+                        value = recognitionValue,
+                        onClick = onOpenAiModels,
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "IA en la nube",
+                        icon = AppIcons.Cloud,
+                        iconTint = SystemTeal,
+                        value = cloudValue,
+                        onClick = onOpenCloudAi,
+                    )
+                }
+            }
+            if (onOpenVault != null) InsetGroup(header = "Privacidad") {
+                item {
+                    NavigationRow(
+                        "Bóveda",
+                        icon = AppIcons.Lock,
+                        iconTint = SystemBlue,
+                        value = vaultValue,
+                        onClick = onOpenVault,
+                    )
+                }
+            }
+            InsetGroup(header = "General") {
+                item {
+                    NavigationRow(
+                        "Exportación",
+                        icon = AppIcons.Export,
+                        iconTint = SystemPink,
+                        value = "PDF · " + settings.pdfPageSize.label,
+                        onClick = { page = SettingsPage.EXPORT },
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "Integración con otras apps",
+                        icon = AppIcons.Share,
+                        iconTint = SystemTeal,
+                        value = settings.attachAnyFormat.shortLabel(),
+                        onClick = { page = SettingsPage.INTEGRATION },
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "Rendimiento",
+                        icon = AppIcons.Speed,
+                        iconTint = SystemOrange,
+                        value = settings.perfMode.label,
+                        onClick = { page = SettingsPage.PERFORMANCE },
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "Acerca de",
+                        icon = AppIcons.Info,
+                        iconTint = SystemGray,
+                        onClick = { page = SettingsPage.ABOUT },
+                    )
+                }
+            }
+        }
+
+        SettingsPage.EXPORT -> SettingsPageScaffold(title = "Exportación", backLabel = "Ajustes", onBack = subBack, scroll = scrolls.getValue(SettingsPage.EXPORT)) {
+            InsetGroup(
+                header = "PDF",
+                footer = "Se aplican al exportar y al compartir PDF desde Inicio. La app guarda siempre el escaneo a " +
+                    "resolución completa: la calidad solo reduce el archivo exportado.",
+            ) {
+                item {
+                    NavigationRow(
+                        "Tamaño de página",
+                        icon = AppIcons.Page,
+                        iconTint = SystemBlue,
+                        value = settings.pdfPageSize.label,
+                        onClick = { picker = Picker.PAGE_SIZE },
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "Calidad",
+                        icon = AppIcons.Quality,
+                        iconTint = SystemOrange,
+                        value = settings.exportQuality.label,
+                        onClick = { picker = Picker.QUALITY },
+                    )
+                }
+                item {
+                    NavigationRow(
+                        "Texto en el PDF",
+                        icon = AppIcons.Text,
+                        iconTint = SystemGreen,
+                        value = settings.pdfTextMode.label.substringBefore(" ("),
+                        onClick = { picker = Picker.PDF_TEXT },
+                    )
+                }
+            }
+        }
+
+        SettingsPage.APPEARANCE -> SettingsPageScaffold(title = "Apariencia", backLabel = "Ajustes", onBack = subBack, scroll = scrolls.getValue(SettingsPage.APPEARANCE)) {
+            AppearanceContent(settings = settings, onUpdate = onUpdate)
+        }
+
+        SettingsPage.INTEGRATION -> SettingsPageScaffold(title = "Integración", backLabel = "Ajustes", onBack = subBack, scroll = scrolls.getValue(SettingsPage.INTEGRATION)) {
+            InsetGroup(
+                header = "Cómo se usa",
+                separatorInset = SeparatorInsetPlain,
+                footer = "En cualquier app con «Adjuntar», «Subir archivo» o «Cámara» (correo, chats, formularios, " +
+                    "PinDesk…), elige «ESCÁNER PRO MAX» en la lista. Se abre directamente la cámara del escáner; " +
+                    "revisa las páginas y pulsa «Adjuntar a…»: el documento vuelve solo a esa app. " +
+                    "Si la app pide imágenes se envían como JPG; si pide PDF, un único PDF con todas las páginas.",
+            ) {
+                item { InfoRow("1. En la otra app", "Adjuntar o Cámara", icon = AppIcons.Share, iconTint = SystemTeal) }
+                item { InfoRow("2. Elige el escáner", "ESCÁNER PRO MAX", icon = AppIcons.Scan, iconTint = SystemBlue) }
+                item { InfoRow("3. Escanea y adjunta", "Vuelve sola", icon = AppIcons.Check, iconTint = SystemGreen) }
+            }
+            InsetGroup(
+                header = "Si la app acepta cualquier archivo",
+                separatorInset = SeparatorInsetPlain,
+                footer = "Cuando la app no indica el tipo (cualquier archivo), se envía en este formato.",
+            ) {
+                com.scannerpromax.integration.AnyFormatDefault.entries.forEach { f ->
+                    item {
+                        CheckRow(
+                            title = f.label,
+                            selected = settings.attachAnyFormat == f,
+                            onClick = { onUpdate { it.copy(attachAnyFormat = f) } },
+                        )
+                    }
+                }
+            }
+            InsetGroup(
+                footer = "El escaneo queda también en Documentos, aunque se haya enviado a otra app. Las apps que usan " +
+                    "la acción del escáner (p. ej. PinDesk) lo guardan siempre, para poder pulsar «Editar» más tarde. " +
+                    "Calidad y tamaño de página: los de Exportación.",
+            ) {
+                item {
+                    ToggleRow(
+                        "Guardar también una copia en mis documentos",
+                        icon = AppIcons.Document,
+                        iconTint = SystemOrange,
+                        checked = settings.attachSaveCopy,
+                        onCheckedChange = { v -> onUpdate { it.copy(attachSaveCopy = v) } },
+                    )
+                }
+            }
+            InsetGroup(
+                footer = "Desactivado: al pulsar «Adjuntar» en la cámara (o tras la foto, si la app pide una sola) el " +
+                    "archivo vuelve a la otra app al instante. Activado: antes se muestra la revisión para recortar, " +
+                    "girar o quitar páginas. Las apps conectadas al escáner, como PinDesk, deciden ellas si se revisa.",
+            ) {
+                item {
+                    ToggleRow(
+                        "Revisar antes de adjuntar",
+                        icon = AppIcons.Crop,
+                        iconTint = SystemBlue,
+                        checked = settings.attachReview,
+                        onCheckedChange = { v -> onUpdate { it.copy(attachReview = v) } },
+                    )
+                }
+            }
+        }
+
+        SettingsPage.PERFORMANCE -> SettingsPageScaffold(title = "Rendimiento", backLabel = "Ajustes", onBack = subBack, scroll = scrolls.getValue(SettingsPage.PERFORMANCE)) {
+            InsetGroup(
+                header = "Velocidad del procesado",
+                separatorInset = SeparatorInsetPlain,
+                footer = "Máximo usa todos los núcleos del procesador con prioridad alta y pide frecuencias altas mientras " +
+                    "procesas (la foto sale antes; gasta algo más de batería en ese momento). Equilibrado usa los núcleos " +
+                    "rápidos. Ahorro de batería procesa en segundo plano con pocos hilos. El resultado es el mismo en los tres.",
+            ) {
+                com.scannerpromax.imaging.PerfMode.entries.forEach { m ->
+                    item {
+                        CheckRow(
+                            title = m.label,
+                            selected = settings.perfMode == m,
+                            onClick = { onUpdate { it.copy(perfMode = m) } },
+                        )
+                    }
+                }
+            }
+            // (se vuelve a leer al cambiar el modo: hilos y prioridad dependen de él)
+            val diag = remember(settings.perfMode) { perfInfo() }
+            if (diag.isNotEmpty()) {
+                InsetGroup(
+                    header = "Diagnóstico",
+                    footer = "Procesador y grupos de núcleos detectados (grandes, medios y pequeños), hilos elegidos, " +
+                        "aceleradores (GPU y NPU) y el tiempo de cada etapa de la última página procesada.",
+                ) {
+                    diag.forEach { (k, v) ->
+                        item { InfoRow(k, v, icon = AppIcons.Chip, iconTint = SystemGreen, stacked = true) }
+                    }
+                }
+            }
+        }
+
+        SettingsPage.ABOUT -> SettingsPageScaffold(title = "Acerca de", backLabel = "Ajustes", onBack = subBack, scroll = scrolls.getValue(SettingsPage.ABOUT)) {
+            InsetGroup(header = "ESCÁNER PRO MAX") {
+                item { InfoRow("Versión", about.version, icon = AppIcons.Info, iconTint = SystemGray) }
+            }
+            InsetGroup(
+                header = "Este dispositivo",
+                footer = "Privacidad: todo se procesa en tu teléfono, sin internet (salvo la IA en la nube, solo si la activas). " +
+                    "El detalle del procesador y los tiempos de cada etapa están en Ajustes › Rendimiento.",
+            ) {
+                item { InfoRow("Dispositivo", about.device, icon = AppIcons.Phone, iconTint = SystemBlue, stacked = true) }
+                item { InfoRow("Rendimiento", about.performance, icon = AppIcons.Speed, iconTint = SystemOrange, stacked = true) }
+                item { InfoRow("Resolución de trabajo", about.workingResolution, icon = AppIcons.Resolution, iconTint = SystemPurple) }
+            }
+            InsetGroup(header = "Componentes de código abierto") {
+                item {
+                    NavigationRow(
+                        "pdfsqueeze (compresión de PDF)",
+                        subtitle = "Licencia MIT · © 2026 Max Antony",
+                        icon = AppIcons.Compress,
+                        iconTint = SystemRed,
+                        onClick = { showLicense = true },
+                    )
+                }
+            }
+        }
+    }
+    }
+
+    if (twoPane) {
+        val right = if (page == SettingsPage.MAIN) SettingsPage.APPEARANCE else page
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(ui.groupedBackground)) {
+            androidx.compose.foundation.layout.Box(Modifier.width(400.dp).fillMaxHeight()) { Page(SettingsPage.MAIN) }
+            androidx.compose.material3.VerticalDivider(color = ui.separator, thickness = 0.5.dp)
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
+                AnimatedContent(targetState = right, transitionSpec = { fadeIn(tween(perf.duration(200))) togetherWith fadeOut(tween(perf.duration(120))) }, label = "settingsDetail") { Page(it) }
+            }
+        }
+    } else AnimatedContent(
         targetState = page,
         transitionSpec = {
             val d = perf.duration(280)
@@ -151,322 +524,23 @@ internal fun SettingsContent(
         modifier = Modifier
             .fillMaxSize()
             .background(ui.groupedBackground),
-    ) { current ->
-        when (current) {
-            SettingsPage.MAIN -> SettingsPageScaffold(title = "Ajustes", backLabel = "Documentos", onBack = onBack) {
-                InsetGroup(header = "Apariencia") {
-                    item {
-                        NavigationRow(
-                            "Tema y color",
-                            icon = AppIcons.Palette,
-                            iconTint = ui.accent,
-                            value = appearanceSummary(settings),
-                            onClick = { page = SettingsPage.APPEARANCE },
-                        )
-                    }
-                }
-                InsetGroup(
-                    header = "Escaneo",
-                    footer = "El tamaño del DNI es el de las dos caras en la hoja A4 (también al corregir su recorte en Revisión). La captura automática dispara sola con el documento estable y enfocado. Quitar rayas sueltas " +
-                        "limpia dobleces, bolígrafo y bordes en las páginas nuevas. Encuadre IA usa una red neuronal (en el " +
-                        "teléfono, sin conexión) para confirmar o corregir el recorte automático. Corregir distorsión de la lente endereza " +
-                        "las letras y líneas curvadas cerca de los bordes de la foto y quita las franjas de color. La cámara del teléfono abre la app de " +
-                        "cámara del sistema (máxima resolución, HDR y nitidez del fabricante) y procesa la foto al volver.",
-                ) {
-                    item {
-                        NavigationRow(
-                            "Filtro por defecto",
-                            icon = AppIcons.FilterHalf,
-                            iconTint = ui.accent,
-                            value = settings.defaultFilter.uiFilter.label,
-                            onClick = { picker = Picker.FILTER },
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "Tamaño del DNI en la hoja",
-                            icon = AppIcons.Page,
-                            iconTint = SystemBlue,
-                            value = settings.idCardSize.label,
-                            onClick = { picker = Picker.ID_CARD_SIZE },
-                        )
-                    }
-                    item {
-                        ToggleRow(
-                            "Captura automática",
-                            icon = AppIcons.Bolt,
-                            iconTint = SystemOrange,
-                            checked = settings.autoCapture,
-                            onCheckedChange = { v -> onUpdate { it.copy(autoCapture = v) } },
-                        )
-                    }
-                    item {
-                        ToggleRow(
-                            "Encuadre IA",
-                            icon = AppIcons.Crop,
-                            iconTint = SystemGreen,
-                            checked = settings.neuralFraming,
-                            onCheckedChange = { v -> onUpdate { it.copy(neuralFraming = v) } },
-                        )
-                    }
-                    item {
-                        ToggleRow(
-                            "Corregir distorsión de la lente",
-                            icon = AppIcons.Camera,
-                            iconTint = SystemBlue,
-                            checked = settings.lensCorrection,
-                            onCheckedChange = { v -> onUpdate { it.copy(lensCorrection = v) } },
-                        )
-                    }
-                    item {
-                        ToggleRow(
-                            "Quitar rayas sueltas",
-                            icon = AppIcons.Eraser,
-                            iconTint = SystemPurple,
-                            checked = settings.autoRemoveLines,
-                            onCheckedChange = { v -> onUpdate { it.copy(autoRemoveLines = v) } },
-                        )
-                    }
-                    item {
-                        ToggleRow(
-                            "Usar la cámara del teléfono",
-                            icon = AppIcons.Camera,
-                            iconTint = SystemGray,
-                            checked = settings.useSystemCamera,
-                            onCheckedChange = { v -> onUpdate { it.copy(useSystemCamera = v) } },
-                        )
-                    }
-                }
-                InsetGroup(header = "Inteligencia artificial") {
-                    item {
-                        NavigationRow(
-                            "Reconocimiento",
-                            icon = AppIcons.Text,
-                            iconTint = SystemBlue,
-                            value = "Indra",
-                            onClick = onOpenAiModels,
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "IA en la nube",
-                            icon = AppIcons.Cloud,
-                            iconTint = SystemTeal,
-                            value = "Opcional",
-                            onClick = onOpenCloudAi,
-                        )
-                    }
-                }
-                if (onOpenVault != null) InsetGroup(header = "Privacidad") {
-                    item {
-                        NavigationRow(
-                            "Bóveda",
-                            icon = AppIcons.Lock,
-                            iconTint = SystemBlue,
-                            value = "Huella o PIN",
-                            onClick = onOpenVault,
-                        )
-                    }
-                }
-                InsetGroup(header = "General") {
-                    item {
-                        NavigationRow(
-                            "Exportación",
-                            icon = AppIcons.Export,
-                            iconTint = SystemPink,
-                            value = "PDF · " + settings.pdfPageSize.label,
-                            onClick = { page = SettingsPage.EXPORT },
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "Integración con otras apps",
-                            icon = AppIcons.Share,
-                            iconTint = SystemTeal,
-                            value = settings.attachAnyFormat.name.let { if (it == "PDF") "PDF" else "JPG" },
-                            onClick = { page = SettingsPage.INTEGRATION },
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "Rendimiento",
-                            icon = AppIcons.Speed,
-                            iconTint = SystemOrange,
-                            value = settings.perfMode.label,
-                            onClick = { page = SettingsPage.PERFORMANCE },
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "Acerca de",
-                            icon = AppIcons.Info,
-                            iconTint = SystemGray,
-                            onClick = { page = SettingsPage.ABOUT },
-                        )
-                    }
-                }
-            }
+    ) { current -> Page(current) }
 
-            SettingsPage.EXPORT -> SettingsPageScaffold(title = "Exportación", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
-                InsetGroup(
-                    header = "PDF",
-                    footer = "Se aplican al exportar y al compartir PDF desde Inicio. La app guarda siempre el escaneo a " +
-                        "resolución completa: la calidad solo reduce el archivo exportado.",
-                ) {
-                    item {
-                        NavigationRow(
-                            "Tamaño de página",
-                            icon = AppIcons.Page,
-                            iconTint = SystemBlue,
-                            value = settings.pdfPageSize.label,
-                            onClick = { picker = Picker.PAGE_SIZE },
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "Calidad",
-                            icon = AppIcons.Quality,
-                            iconTint = SystemOrange,
-                            value = settings.exportQuality.label,
-                            onClick = { picker = Picker.QUALITY },
-                        )
-                    }
-                    item {
-                        NavigationRow(
-                            "Texto en el PDF",
-                            icon = AppIcons.Text,
-                            iconTint = SystemGreen,
-                            value = settings.pdfTextMode.label.substringBefore(" ("),
-                            onClick = { picker = Picker.PDF_TEXT },
-                        )
-                    }
-                }
-            }
 
-            SettingsPage.APPEARANCE -> SettingsPageScaffold(title = "Apariencia", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
-                AppearanceContent(settings = settings, onUpdate = onUpdate)
-            }
-
-            SettingsPage.INTEGRATION -> SettingsPageScaffold(title = "Integración", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
-                InsetGroup(
-                    header = "Cómo se usa",
-                    separatorInset = SeparatorInsetPlain,
-                    footer = "En cualquier app con «Adjuntar», «Subir archivo» o «Cámara» (correo, chats, formularios, " +
-                        "PixPin…), elige «ESCÁNER PRO MAX» en la lista. Se abre directamente la cámara del escáner; " +
-                        "revisa las páginas y pulsa «Adjuntar a…»: el documento vuelve solo a esa app. " +
-                        "Si la app pide imágenes se envían como JPG; si pide PDF, un único PDF con todas las páginas.",
-                ) {
-                    item { InfoRow("1. En la otra app", "Adjuntar o Cámara", icon = AppIcons.Share, iconTint = SystemTeal) }
-                    item { InfoRow("2. Elige el escáner", "ESCÁNER PRO MAX", icon = AppIcons.Scan, iconTint = SystemBlue) }
-                    item { InfoRow("3. Escanea y adjunta", "Vuelve sola", icon = AppIcons.Check, iconTint = SystemGreen) }
-                }
-                InsetGroup(
-                    header = "Si la app acepta cualquier archivo",
-                    separatorInset = SeparatorInsetPlain,
-                    footer = "Cuando la app no indica el tipo (cualquier archivo), se envía en este formato.",
-                ) {
-                    com.scannerpromax.integration.AnyFormatDefault.entries.forEach { f ->
-                        item {
-                            CheckRow(
-                                title = f.label,
-                                selected = settings.attachAnyFormat == f,
-                                onClick = { onUpdate { it.copy(attachAnyFormat = f) } },
-                            )
-                        }
-                    }
-                }
-                InsetGroup(
-                    footer = "El escaneo queda también en Documentos, aunque se haya enviado a otra app. Las apps que usan " +
-                        "la acción del escáner (p. ej. PixPin) lo guardan siempre, para poder pulsar «Editar» más tarde. " +
-                        "Calidad y tamaño de página: los de Exportación.",
-                ) {
-                    item {
-                        ToggleRow(
-                            "Guardar también una copia en mis documentos",
-                            icon = AppIcons.Document,
-                            iconTint = SystemOrange,
-                            checked = settings.attachSaveCopy,
-                            onCheckedChange = { v -> onUpdate { it.copy(attachSaveCopy = v) } },
-                        )
-                    }
-                }
-                InsetGroup(
-                    footer = "Desactivado: al pulsar «Adjuntar» en la cámara (o tras la foto, si la app pide una sola) el " +
-                        "archivo vuelve a la otra app al instante. Activado: antes se muestra la revisión para recortar, " +
-                        "girar o quitar páginas. Las apps que usan la acción del escáner lo eligen ellas (extra REVIEW).",
-                ) {
-                    item {
-                        ToggleRow(
-                            "Revisar antes de adjuntar",
-                            icon = AppIcons.Crop,
-                            iconTint = SystemBlue,
-                            checked = settings.attachReview,
-                            onCheckedChange = { v -> onUpdate { it.copy(attachReview = v) } },
-                        )
-                    }
-                }
-            }
-
-            SettingsPage.PERFORMANCE -> SettingsPageScaffold(title = "Rendimiento", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
-                InsetGroup(
-                    header = "Velocidad del procesado",
-                    separatorInset = SeparatorInsetPlain,
-                    footer = "Máximo usa todos los núcleos del procesador con prioridad alta y pide frecuencias altas mientras " +
-                        "procesas (la foto sale antes; gasta algo más de batería en ese momento). Equilibrado usa los núcleos " +
-                        "rápidos. Ahorro de batería procesa en segundo plano con pocos hilos. El resultado es el mismo en los tres.",
-                ) {
-                    com.scannerpromax.imaging.PerfMode.entries.forEach { m ->
-                        item {
-                            CheckRow(
-                                title = m.label,
-                                selected = settings.perfMode == m,
-                                onClick = { onUpdate { it.copy(perfMode = m) } },
-                            )
-                        }
-                    }
-                }
-                // (se vuelve a leer al cambiar el modo: hilos y prioridad dependen de él)
-                val diag = remember(settings.perfMode) { perfInfo() }
-                if (diag.isNotEmpty()) {
-                    InsetGroup(
-                        header = "Diagnóstico",
-                        footer = "Procesador y grupos de núcleos detectados (grandes, medios y pequeños), hilos elegidos, " +
-                            "aceleradores (GPU y NPU) y el tiempo de cada etapa de la última página procesada.",
-                    ) {
-                        diag.forEach { (k, v) ->
-                            item { InfoRow(k, v, icon = AppIcons.Chip, iconTint = SystemGreen, stacked = true) }
-                        }
-                    }
-                }
-            }
-
-            SettingsPage.ABOUT -> SettingsPageScaffold(title = "Acerca de", backLabel = "Ajustes", onBack = { page = SettingsPage.MAIN }) {
-                InsetGroup(header = "ESCÁNER PRO MAX") {
-                    item { InfoRow("Versión", about.version, icon = AppIcons.Info, iconTint = SystemGray) }
-                }
-                InsetGroup(
-                    header = "Este dispositivo",
-                    footer = "Privacidad: todo se procesa en tu teléfono, sin internet (salvo la IA en la nube, solo si la activas).",
-                ) {
-                    item { InfoRow("Dispositivo", about.device, icon = AppIcons.Phone, iconTint = SystemBlue, stacked = true) }
-                    item { InfoRow("Rendimiento", about.performance, icon = AppIcons.Speed, iconTint = SystemOrange, stacked = true) }
-                    item { InfoRow("Procesador", about.processor, icon = AppIcons.Chip, iconTint = SystemGreen, stacked = true) }
-                    item { InfoRow("Resolución de trabajo", about.workingResolution, icon = AppIcons.Resolution, iconTint = SystemPurple) }
-                }
-                InsetGroup(
-                    header = "Componentes de código abierto",
-                    footer = "Texto completo de la licencia en assets/licenses/pdfsqueeze-LICENSE.txt.",
-                ) {
-                    item {
-                        InfoRow(
-                            "pdfsqueeze (compresión de PDF)",
-                            "Licencia MIT · © 2026 Max Antony",
-                            icon = AppIcons.Compress,
-                            iconTint = SystemRed,
-                            stacked = true,
-                        )
-                    }
-                }
+    if (showLicense) {
+        val text = remember { licenseText() ?: "No se pudo leer el texto de la licencia." }
+        com.scannerpromax.ui.components.IosSheet(onDismissRequest = { showLicense = false }) { dismiss ->
+            com.scannerpromax.ui.components.SheetHeader(title = "Licencia de pdfsqueeze", onCancel = dismiss, cancelLabel = "Cerrar")
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                androidx.compose.material3.Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ui.label,
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .navigationBarsPadding(),
+                )
             }
         }
     }
@@ -521,28 +595,34 @@ internal fun SettingsContent(
     }
 }
 
-/** Página de Ajustes: "‹ atrás", título grande y grupos separados 22 dp, con desplazamiento. */
+/** Página de Ajustes: "‹ atrás", título grande y grupos separados 22 dp; centrada con ancho máximo en tablet. */
 @Composable
 private fun SettingsPageScaffold(
     title: String,
     backLabel: String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
+    scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.ui.groupedBackground)
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+    val compact = com.scannerpromax.ui.components.windowSize().isCompactHeight
+    com.scannerpromax.ui.components.CenteredScrollPage(
+        modifier = Modifier.background(MaterialTheme.ui.groupedBackground),
+        scrollState = scroll,
     ) {
-        LargeTitleHeader(title = title, backLabel = backLabel, onBack = onBack)
+        LargeTitleHeader(
+            title = title,
+            backLabel = backLabel,
+            onBack = onBack,
+            titleStyle = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
+        )
         content()
-        Spacer(Modifier.height(0.dp))
     }
+}
+
+/** Valor corto de la fila «Integración con otras apps». */
+internal fun com.scannerpromax.integration.AnyFormatDefault.shortLabel(): String = when (this) {
+    com.scannerpromax.integration.AnyFormatDefault.PDF -> "PDF"
+    com.scannerpromax.integration.AnyFormatDefault.JPEG -> "JPG"
 }
 
 private fun aboutInfo(container: AppContainer, context: Context): AboutInfo {
