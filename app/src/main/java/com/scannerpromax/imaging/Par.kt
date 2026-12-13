@@ -1,5 +1,6 @@
 package com.scannerpromax.imaging
 
+import kotlinx.coroutines.asContextElement
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
@@ -28,6 +29,29 @@ object Par {
         private set
 
     private val inWorker = ThreadLocal<Boolean>()
+
+    /**
+     * Cancelación COOPERATIVA (B40): ficha del trabajo actual del hilo. [forEach] la captura del hilo que llama, la
+     * propaga a los trabajadores y la consulta antes de cada índice: al cancelarse, el bucle se abandona con
+     * [java.util.concurrent.CancellationException] en vez de terminar una vista previa o render que ya nadie espera.
+     */
+    fun interface Token { fun cancelled(): Boolean }
+    private val token = ThreadLocal<Token?>()
+
+    /** Ficha del hilo actual (null = no cancelable). */
+    val currentToken: Token? get() = token.get()
+
+    /** Ejecuta [block] con [t] como ficha de cancelación del hilo (la anterior se restaura al salir). */
+    fun <T> withToken(t: Token?, block: () -> T): T {
+        val prev = token.get()
+        token.set(t)
+        try { return block() } finally { token.set(prev) }
+    }
+
+    /** Lanza [java.util.concurrent.CancellationException] si el trabajo del hilo actual se canceló. */
+    fun checkCancelled() {
+        if (token.get()?.cancelled() == true) throw java.util.concurrent.CancellationException("procesado cancelado")
+    }
     private val tids = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
     private val created = AtomicInteger()
 
@@ -61,22 +85,31 @@ object Par {
      */
     fun <S> forEach(n: Int, state: () -> S, close: (S) -> Unit = {}, body: (S, Int) -> Unit) {
         if (n <= 0) return
+        val tok = token.get()
+        tok?.let { if (it.cancelled()) throw java.util.concurrent.CancellationException("procesado cancelado") }
         val t = if (nested) 1 else threads.coerceAtMost(n)
         if (t <= 1) {
             val s = state()
-            try { for (i in 0 until n) body(s, i) } finally { close(s) }
+            try {
+                for (i in 0 until n) {
+                    if (tok != null && tok.cancelled()) throw java.util.concurrent.CancellationException("procesado cancelado")
+                    body(s, i)
+                }
+            } finally { close(s) }
             return
         }
         val next = AtomicInteger(0)
         val err = AtomicReference<Throwable?>(null)
         val session = PerfTrace.current
         val work = Runnable {
+            if (tok != null) token.set(tok)
             PerfTrace.within(session) {
                 val s = try { state() } catch (e: Throwable) { err.compareAndSet(null, e); return@within }
                 try {
                     while (err.get() == null) {
                         val i = next.getAndIncrement()
                         if (i >= n) break
+                        if (tok != null && tok.cancelled()) throw java.util.concurrent.CancellationException("procesado cancelado")
                         body(s, i)
                     }
                 } catch (e: Throwable) {
@@ -91,7 +124,7 @@ object Par {
         repeat(helpers) {
             pool.execute {
                 inWorker.set(true)
-                try { work.run() } finally { inWorker.set(false); done.countDown() }
+                try { work.run() } finally { inWorker.set(false); token.set(null); done.countDown() }
             }
         }
         val wasWorker = inWorker.get()
@@ -103,6 +136,20 @@ object Par {
 
     /** [forEach] sin estado. */
     fun forEach(n: Int, body: (Int) -> Unit) = forEach(n, { Unit }, {}) { _, i -> body(i) }
+
+    /** Ficha que sigue a un [kotlinx.coroutines.Job]: se cancela cuando él. */
+    fun tokenOf(job: kotlinx.coroutines.Job?): Token? = job?.let { j -> Token { !j.isActive } }
+
+    /**
+     * Ejecuta [block] (bloqueante, en el hilo actual) cancelable por la corrutina que llama: los bucles [forEach] /
+     * [map] de dentro se abandonan en cuanto el [kotlinx.coroutines.Job] deja de estar activo.
+     */
+    suspend fun <T> cancellable(block: () -> T): T =
+        withToken(tokenOf(kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]), block)
+
+    /** Elemento de contexto que fija la ficha de [job] en cada hilo donde corra la corrutina (aunque suspenda). */
+    fun tokenElement(job: kotlinx.coroutines.Job?): kotlin.coroutines.CoroutineContext =
+        token.asContextElement(tokenOf(job))
 
     /** Resultados de [f] para 0 until [n], en orden. */
     fun <T> map(n: Int, f: (Int) -> T): List<T> {
@@ -129,7 +176,10 @@ object Par {
         if (threads <= 1 || nested) return Deferred.lazy(task)
         val d = Deferred<T>()
         val session = PerfTrace.current
-        pool.execute { try { d.complete(PerfTrace.within(session) { task() }) } catch (e: Throwable) { d.fail(e) } }
+        val tok = token.get()
+        pool.execute {
+            try { d.complete(withToken(tok) { PerfTrace.within(session) { task() } }) } catch (e: Throwable) { d.fail(e) }
+        }
         return d
     }
 

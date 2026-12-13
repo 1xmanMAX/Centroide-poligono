@@ -22,6 +22,7 @@ import com.scannerpromax.domain.Quad
 import com.scannerpromax.imaging.BitmapIO
 import com.scannerpromax.imaging.DeviceProfiler
 import com.scannerpromax.imaging.ImageEnhancer
+import com.scannerpromax.imaging.Par
 import com.scannerpromax.imaging.PageRotation
 import com.scannerpromax.imaging.PerspectiveCorrector
 import com.scannerpromax.imaging.PhotoZoneMath
@@ -564,7 +565,7 @@ internal class EditorSession(
                     val fastOk = e.eraseStrokes.isEmpty() && !e.autoRemoveLines && e != previewEdits
                     if (fastOk) {
                         val fast = withContext(Dispatchers.Default) {
-                            work.withLock { if (src.isRecycled) null else fastPreview(src, e) }
+                            work.withLock { if (src.isRecycled) null else Par.cancellable { fastPreview(src, e) } }
                         }
                         if (fast != null) {
                             preview = fast.asImageBitmap()
@@ -577,7 +578,7 @@ internal class EditorSession(
                     // Paso 2 (refinado): tubería completa a la resolución de vista previa.
                     val working = e.copy(quad = e.quad?.let { scaleQuad(it, workScale) })
                     val bmp = withContext(Dispatchers.Default) {
-                        work.withLock { if (src.isRecycled) null else processor.preview(src, working, side) }
+                        work.withLock { if (src.isRecycled) null else Par.cancellable { processor.preview(src, working, side) } }
                     }
                     if (bmp != null) {
                         bmp.setHasMipMap(true)
