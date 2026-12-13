@@ -707,3 +707,9 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
   durante el PIN en API < 30, invalidación al añadir huella).
 
 - 2026-12-05: libre-boveda integrado; Libre 1.15.0 (versionCode 17) entregado. 887 tests, 11 omitidos, 0 fallos. Bóveda cifrada con huella/PIN y clave de recuperación.
+
+
+## En curso (2026-12-13): revisión completa y mejora continua
+- Contenedor nuevo: SDK reinstalado. FALTA la llave de firma libre (libre-keystore.jks + keystore-libre.properties): pedida al usuario; sin ella no se firma el APK release.
+- To-do priorizada en docs/TODO_MEJORAS.md (A: inicio/ajustes/bóveda, B: escáner/editor/álbum/PDF, C: Foto GPS).
+- Agentes en worktrees: ramas libre-mejora-inicio, libre-mejora-escaner, libre-mejora-geo. Notas: /tmp/claude-0/bench/notes_mejora_<área>.md.
