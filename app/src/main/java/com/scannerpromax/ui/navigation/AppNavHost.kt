@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -108,8 +109,16 @@ fun AppNavHost(
         }
     }
 
+    // Imágenes que llegan mientras ya hay una importación: se encadenan al terminar (antes se descartaban sin avisar).
+    val importQueue = remember { ArrayDeque<List<Uri>>() }
+
     fun importImages(uris: List<Uri>) {
-        if (uris.isEmpty() || importing) return
+        if (uris.isEmpty()) return
+        if (importing) {
+            importQueue.addLast(uris)
+            Toast.makeText(context, "Se importarán al terminar la importación en curso", Toast.LENGTH_SHORT).show()
+            return
+        }
         importJob = scope.launch {
             importing = true
             importProgress = 0f
@@ -139,6 +148,7 @@ fun AppNavHost(
                     nav.navigate(Routes.review(doc.id)) { launchSingleTop = true }
                 }
             } catch (e: CancellationException) {
+                importQueue.clear()
                 docId?.let { id ->
                     // Cancelado por el usuario: si no llegó a tener páginas, se elimina.
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -149,11 +159,13 @@ fun AppNavHost(
                 }
                 throw e
             } catch (t: Throwable) {
-                Toast.makeText(context, "Error al importar: ${t.message ?: "desconocido"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, com.scannerpromax.ui.components.userMessage(t, "No se pudieron importar las imágenes"), Toast.LENGTH_LONG).show()
             } finally {
                 importing = false
                 importJob = null
             }
+            // siguiente lote en cola (si se canceló, se descarta la cola: el usuario quiso parar)
+            if (importJob == null) importQueue.removeFirstOrNull()?.let { next -> importImages(next) }
         }
     }
 
@@ -166,6 +178,26 @@ fun AppNavHost(
                 importImages(uris)
             }
         }
+    }
+
+    // Escaneo dentro de la Bóveda: mientras la pila siga en ese flujo (cámara, revisión, editor… del documento oculto)
+    // la Bóveda no se bloquea al salir de ella; si se sale del flujo por otro camino, vuelven las reglas normales.
+    DisposableEffect(nav) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { controller, _, _ ->
+            val vault = container.vault
+            if (!vault.scanInProgress) return@OnDestinationChangedListener
+            val inFlow = controller.currentBackStack.value.any { e ->
+                val route = e.destination.route
+                route == Routes.VAULT ||
+                    (route in VAULT_SCAN_ROUTES && e.arguments?.getString("docId")?.let { container.documents.isVaultPending(it) } == true)
+            }
+            if (!inFlow) {
+                vault.scanInProgress = false
+                vault.onLeftVault()
+            }
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
     }
 
     Box(
@@ -196,6 +228,7 @@ fun AppNavHost(
                     onSettings = { entry.ifActive(nav) { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } } },
                     onAlbums = { entry.ifActive(nav) { nav.navigate(Routes.ALBUMS) { launchSingleTop = true } } },
                     onVault = { entry.ifActive(nav) { nav.navigate(Routes.vault()) { launchSingleTop = true } } },
+                    onCreateVaultAndMove = { id -> entry.ifActive(nav) { nav.navigate(Routes.vault(moveDocId = id)) { launchSingleTop = true } } },
                     onTakePhoto = com.scannerpromax.ui.home.homeTakePhotoAction(com.scannerpromax.geo.GeoPhotoStore.enabled) {
                         entry.ifActive(nav) { nav.navigate(Routes.geoPick(auto = true)) { launchSingleTop = true } }
                     },
@@ -212,11 +245,15 @@ fun AppNavHost(
 
             composable(
                 Routes.VAULT,
-                arguments = listOf(navArgument("settings") { type = NavType.IntType; defaultValue = 0 }),
+                arguments = listOf(
+                    navArgument("settings") { type = NavType.IntType; defaultValue = 0 },
+                    navArgument("move") { type = NavType.StringType; defaultValue = "" },
+                ),
             ) { entry ->
                 com.scannerpromax.ui.vault.VaultScreen(
                     container = container,
                     initialSettings = (entry.arguments?.getInt("settings") ?: 0) == 1,
+                    moveDocId = entry.arguments?.getString("move")?.takeIf { it.isNotBlank() },
                     onBack = { entry.ifActive(nav) { if (!nav.popBackStack()) nav.backTo(Routes.HOME) } },
                     // Escanear dentro de la Bóveda: el documento ya está creado (oculto); al volver de la revisión se cifra.
                     onScan = { mode, docId -> entry.ifActive(nav) { nav.navigate(Routes.camera(mode, docId)) } },
@@ -260,7 +297,13 @@ fun AppNavHost(
                         // Solo si la cámara sigue siendo la pantalla actual (evita dobles navegaciones).
                         if (nav.currentBackStackEntry?.id == entry.id &&
                             entry.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                        ) nav.finishCamera(entry, finishedId)
+                        ) {
+                            // Escaneo nuevo desde Inicio: «Escanear» abrirá la próxima vez en el modo que se usó.
+                            if (docId == null && replace == null && !container.documents.isVaultPending(finishedId)) {
+                                rememberLastScanMode(context, container, scope, finishedId)
+                            }
+                            nav.finishCamera(entry, finishedId)
+                        }
                     },
                     onBack = { entry.ifActive(nav) { nav.popBackStack() } },
                     onGeoPhoto = if (com.scannerpromax.geo.GeoPhotoStore.enabled && replace == null) {
@@ -396,6 +439,24 @@ fun AppNavHost(
 }
 
 // ------------------------------------------------------------------------------------- utilidades
+
+/** Pantallas por las que pasa un escaneo hecho dentro de la Bóveda (argumento docId = documento oculto). */
+private val VAULT_SCAN_ROUTES = setOf(Routes.CAMERA, Routes.REVIEW, Routes.EDITOR, Routes.ID_CROP, Routes.EXPORT)
+
+/** Guarda el modo del documento recién escaneado como «último modo» de Inicio. */
+private fun rememberLastScanMode(
+    context: android.content.Context,
+    container: AppContainer,
+    scope: kotlinx.coroutines.CoroutineScope,
+    docId: String,
+) {
+    val mode = container.documents.documents.value.firstOrNull { it.id == docId }?.mode ?: return
+    scope.launch {
+        runCatching {
+            com.scannerpromax.ui.home.HomePrefsRepository(context.applicationContext).update { it.copy(lastScanMode = mode) }
+        }
+    }
+}
 
 /**
  * Pantallas de un documento escaneado DENTRO de la Bóveda (aún sin cifrar): FLAG_SECURE como la propia Bóveda.

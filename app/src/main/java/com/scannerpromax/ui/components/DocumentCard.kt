@@ -1,5 +1,13 @@
 package com.scannerpromax.ui.components
 
+import androidx.compose.ui.semantics.semantics
+
+import androidx.compose.ui.semantics.contentDescription
+
+import androidx.compose.ui.semantics.clearAndSetSemantics
+
+import androidx.compose.foundation.border
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -92,10 +100,18 @@ fun DocumentCard(
     modifier: Modifier = Modifier,
     menuInitiallyOpen: Boolean = false,
     thumbnailContent: (@Composable BoxScope.() -> Unit)? = null,
+    /** Selección múltiple: null = modo normal; true/false = elegido o no (tocar alterna, sin menú). */
+    selected: Boolean? = null,
+    /** Pulsación larga en modo normal: empezar la selección con este documento (null = abre el menú). */
+    onStartSelection: (() -> Unit)? = null,
+    /** «Ahora» para la fecha relativa (Inicio lo actualiza cada minuto). */
+    now: Long = System.currentTimeMillis(),
 ) {
     val ui = MaterialTheme.ui
     val haptics = LocalHapticFeedback.current
     var menuOpen by rememberSaveable { mutableStateOf(menuInitiallyOpen) }
+    val selecting = selected != null
+    val description = documentDescription(title, pageCount, updatedAt, now, selected)
     Column(modifier) {
         Box {
             Box(
@@ -105,31 +121,40 @@ fun DocumentCard(
                     .shadow(1.5.dp, CardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                     .clip(CardShape)
                     .background(ui.card)
+                    .then(if (selected == true) Modifier.border(3.dp, ui.accent, CardShape) else Modifier)
                     .combinedClickable(
-                        role = Role.Button,
-                        onClickLabel = "Abrir",
-                        onLongClickLabel = "Más opciones",
+                        role = if (selecting) Role.Checkbox else Role.Button,
+                        onClickLabel = if (selecting) "Elegir" else "Abrir",
+                        onLongClickLabel = if (selecting) null else if (onStartSelection != null) "Seleccionar" else "Más opciones",
                         onLongClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuOpen = true
+                            when {
+                                selecting -> onClick()
+                                onStartSelection != null -> onStartSelection()
+                                else -> menuOpen = true
+                            }
                         },
                         onClick = onClick,
-                    ),
+                    )
+                    // TalkBack: «Factura luz, 3 páginas, hace 5 min» (antes solo «Documento, botón»).
+                    .semantics(mergeDescendants = true) { contentDescription = description },
             ) {
-                Box(Modifier.fillMaxSize().padding(10.dp)) {
+                Box(Modifier.fillMaxSize().padding(10.dp).clearAndSetSemantics { }) {
                     if (thumbnailContent != null) thumbnailContent() else Thumbnail(thumbnail, mode, Modifier.fillMaxSize())
                 }
-                PageCountBadge(pageCount, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                PageCountBadge(pageCount, Modifier.align(Alignment.BottomEnd).padding(8.dp).clearAndSetSemantics { })
+                if (selected != null) SelectionMark(selected, Modifier.align(Alignment.TopEnd).padding(8.dp))
             }
             MoreMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, groups = actions.menuGroups())
         }
-        Row(Modifier.padding(start = 2.dp, top = 8.dp), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
+        Row(Modifier.padding(start = 2.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clearAndSetSemantics { }) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = ui.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Text(relativeTime(updatedAt), style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel, maxLines = 1)
+                Text(relativeTime(updatedAt, now), style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel, maxLines = 1)
             }
-            SmallMoreButton { menuOpen = true }
+            if (!selecting) CompactMoreButton(contentDescription = "Opciones de $title", onClick = { menuOpen = true })
+            else Spacer(Modifier.height(MinTouchTarget))
         }
     }
 }
@@ -151,57 +176,76 @@ fun DocumentListItem(
     modifier: Modifier = Modifier,
     position: ListPosition = ListPosition.Single,
     thumbnailContent: (@Composable BoxScope.() -> Unit)? = null,
+    selected: Boolean? = null,
+    onStartSelection: (() -> Unit)? = null,
+    now: Long = System.currentTimeMillis(),
 ) {
     val ui = MaterialTheme.ui
     val haptics = LocalHapticFeedback.current
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val selecting = selected != null
+    val description = documentDescription(title, pageCount, updatedAt, now, selected)
     val shape = when (position) {
         ListPosition.Single -> GroupShape
         ListPosition.First -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
         ListPosition.Middle -> RoundedCornerShape(0.dp)
         ListPosition.Last -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
     }
-    Box(modifier.clip(shape).background(ui.card)) {
+    Box(modifier.clip(shape).background(if (selected == true) ui.accent.copy(alpha = 0.12f) else ui.card)) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .combinedClickable(
-                    role = Role.Button,
-                    onClickLabel = "Abrir",
-                    onLongClickLabel = "Más opciones",
+                    role = if (selecting) Role.Checkbox else Role.Button,
+                    onClickLabel = if (selecting) "Elegir" else "Abrir",
+                    onLongClickLabel = if (selecting) null else if (onStartSelection != null) "Seleccionar" else "Más opciones",
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menuOpen = true
+                        when {
+                            selecting -> onClick()
+                            onStartSelection != null -> onStartSelection()
+                            else -> menuOpen = true
+                        }
                     },
                     onClick = onClick,
                 )
                 .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .width(44.dp)
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(ui.groupedBackground),
+            if (selected != null) {
+                SelectionMark(selected)
+                Spacer(Modifier.width(10.dp))
+            }
+            Row(
+                Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = description },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Celda de 44×56 dp: no hace falta decodificar más de ~200 px.
-                if (thumbnailContent != null) thumbnailContent() else Thumbnail(thumbnail, mode, Modifier.fillMaxSize(), sizePx = 200)
+                Box(
+                    Modifier
+                        .width(44.dp)
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ui.groupedBackground)
+                        .clearAndSetSemantics { },
+                ) {
+                    // Celda de 44×56 dp: no hace falta decodificar más de ~200 px.
+                    if (thumbnailContent != null) thumbnailContent() else Thumbnail(thumbnail, mode, Modifier.fillMaxSize(), sizePx = 200)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).clearAndSetSemantics { }) {
+                    Text(title, style = MaterialTheme.typography.bodyLarge, color = ui.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "${pagesLabel(pageCount)} · ${relativeTime(updatedAt, now)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ui.secondaryLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, color = ui.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "${pagesLabel(pageCount)} · ${relativeTime(updatedAt)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ui.secondaryLabel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box {
-                SmallMoreButton(size = 40) { menuOpen = true }
+            if (!selecting) Box {
+                CompactMoreButton(contentDescription = "Opciones de $title", onClick = { menuOpen = true })
                 MoreMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, groups = actions.menuGroups())
             }
         }
@@ -215,18 +259,28 @@ fun DocumentListItem(
     }
 }
 
+/** Texto de TalkBack de un documento: título, páginas, fecha y, en selección, si está elegido. */
+internal fun documentDescription(title: String, pageCount: Int, updatedAt: Long, now: Long, selected: Boolean?): String =
+    buildString {
+        append(title).append(", ").append(pagesLabel(pageCount)).append(", ").append(relativeTime(updatedAt, now).lowercase(SpanishLocale))
+        if (selected == true) append(", seleccionado") else if (selected == false) append(", sin seleccionar")
+    }
+
+/** Círculo de selección (✓ en el acento si está elegido). */
 @Composable
-private fun SmallMoreButton(size: Int = 32, onClick: () -> Unit) {
-    IconCircleButton(
-        icon = AppIcons.More,
-        contentDescription = "Más opciones",
-        onClick = onClick,
-        size = size.dp,
-        iconSize = 18.dp,
-        containerColor = Color.Transparent,
-        contentColor = MaterialTheme.ui.secondaryLabel,
-        elevation = 0.dp,
-    )
+private fun SelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
+    val ui = MaterialTheme.ui
+    Box(
+        modifier
+            .size(24.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (selected) ui.accent else Color.Black.copy(alpha = 0.18f))
+            .border(1.5.dp, Color.White, androidx.compose.foundation.shape.CircleShape)
+            .clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Icon(AppIcons.Check, contentDescription = null, tint = ui.onAccent, modifier = Modifier.size(16.dp))
+    }
 }
 
 /** Insignia del nº de páginas (esquina inferior derecha de la tarjeta). */

@@ -295,8 +295,14 @@ fun FloatingBar(
 
 /** Botón vertical (icono 22 dp + etiqueta 11 sp) para una [FloatingBar] de ancho completo. */
 @Composable
-fun FloatingBarItem(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val ui = MaterialTheme.ui
+fun FloatingBarItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.ui.label,
+) {
     Column(
         modifier
             .widthIn(min = 56.dp)
@@ -308,9 +314,9 @@ fun FloatingBarItem(icon: ImageVector, label: String, onClick: () -> Unit, modif
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = ui.label, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(3.dp))
-        Text(label, color = ui.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

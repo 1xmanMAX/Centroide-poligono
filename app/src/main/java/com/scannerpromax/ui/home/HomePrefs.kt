@@ -47,7 +47,7 @@ class HomePrefsRepository(private val context: Context) {
     val prefs: Flow<HomePrefs>
         get() = store.data
             .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-            .map { it.toHomePrefs() }
+            .map { it.toHomePrefs().also { p -> lastKnown = p } }
             .distinctUntilChanged()
 
     suspend fun update(transform: (HomePrefs) -> HomePrefs) {
@@ -60,6 +60,9 @@ class HomePrefsRepository(private val context: Context) {
     }
 
     internal companion object {
+        /** Último valor leído (valor inicial al volver a Inicio: sin un frame con la vista por defecto). */
+        @Volatile var lastKnown: HomePrefs = HomePrefs()
+
         val GRID = booleanPreferencesKey("grid_mode")
         val SORT = stringPreferencesKey("sort")
         val LAST_MODE = stringPreferencesKey("last_scan_mode")

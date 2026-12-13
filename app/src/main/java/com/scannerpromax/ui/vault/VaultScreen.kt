@@ -146,6 +146,8 @@ fun VaultScreen(
     container: AppContainer,
     initialSettings: Boolean,
     onBack: () -> Unit,
+    /** Documento de Inicio que mover aquí en cuanto la Bóveda esté abierta (se pidió antes de crearla). */
+    moveDocId: String? = null,
     /** Escanear dentro de la Bóveda: abre la cámara con el documento oculto [docId] en el modo dado. */
     onScan: (ScanMode, String) -> Unit,
 ) {
@@ -217,6 +219,19 @@ fun VaultScreen(
                     if (n > 0) snackbar.showSnackbar(if (n == 1) "Documento guardado cifrado" else "$n documentos guardados cifrados")
                 }
             }
+        }
+    }
+
+    // «Mover a la Bóveda» pedido desde Inicio sin Bóveda: al crearla (o abrirla), se completa el traslado.
+    var pendingMove by rememberSaveable { mutableStateOf(moveDocId) }
+    LaunchedEffect(state, pendingMove, busyJob == null) {
+        val id = pendingMove ?: return@LaunchedEffect
+        if (state != VaultState.UNLOCKED || busyJob != null) return@LaunchedEffect
+        pendingMove = null
+        val title = container.documents.get(id)?.title ?: return@LaunchedEffect
+        runBusy("Cifrando en la $VAULT_NAME…") {
+            vault.moveToVault(id)
+            snackbar.showSnackbar("«$title» está ahora en la $VAULT_NAME")
         }
     }
 

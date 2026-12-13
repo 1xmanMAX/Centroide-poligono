@@ -3,13 +3,15 @@ package com.scannerpromax.ui.home
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,12 +34,16 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -45,55 +52,82 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.scannerpromax.data.VersionedFile
 import com.scannerpromax.di.AppContainer
 import com.scannerpromax.domain.Document
 import com.scannerpromax.domain.ScanMode
 import com.scannerpromax.ui.components.AppIcons
-import com.scannerpromax.ui.components.ConfirmDialog
 import com.scannerpromax.ui.components.DocumentActions
 import com.scannerpromax.ui.components.DocumentCard
+import com.scannerpromax.ui.components.DocumentCellMin
 import com.scannerpromax.ui.components.DocumentListItem
+import com.scannerpromax.ui.components.DocumentRowMin
+import com.scannerpromax.ui.components.ConfirmDialog
 import com.scannerpromax.ui.components.FloatingBar
 import com.scannerpromax.ui.components.FloatingBarContentPadding
+import com.scannerpromax.ui.components.FloatingBarItem
+import com.scannerpromax.ui.components.GridMaxWidth
 import com.scannerpromax.ui.components.IconCircleButton
 import com.scannerpromax.ui.components.LargeTitleHeader
 import com.scannerpromax.ui.components.ListPosition
-import com.scannerpromax.ui.components.ProgressHud
 import com.scannerpromax.ui.components.MenuScrim
+import com.scannerpromax.ui.components.MinTouchTarget
 import com.scannerpromax.ui.components.MoreMenu
 import com.scannerpromax.ui.components.MoreMenuItem
+import com.scannerpromax.ui.components.OptionsSheet
+import com.scannerpromax.ui.components.PillChip
 import com.scannerpromax.ui.components.PrimaryCapsuleButton
+import com.scannerpromax.ui.components.ProgressHud
 import com.scannerpromax.ui.components.RenameDialog
 import com.scannerpromax.ui.components.SearchField
 import com.scannerpromax.ui.components.Thumbnail
+import com.scannerpromax.ui.components.centeredSidePadding
+import com.scannerpromax.ui.components.safeHorizontalInsets
+import com.scannerpromax.ui.components.userMessage
+import com.scannerpromax.ui.components.windowSize
 import com.scannerpromax.ui.theme.LocalPerf
 import com.scannerpromax.ui.theme.ui
 import com.scannerpromax.ui.vault.findFragmentActivity
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.floor
+import kotlin.math.max
 
 /**
- * Inicio (rediseño estilo Apple, maquetas "Main" y "Menu"): título grande "Documentos" con menú •••, buscador,
- * "Recientes" + recuento, cuadrícula de 2 columnas (o lista) y cápsula flotante Galería | Escanear.
+ * Inicio (rediseño estilo Apple): título grande "Documentos" con menú •••, buscador, carpetas, Bóveda, "Todos" +
+ * recuento, cuadrícula adaptativa (o lista) y cápsula flotante Galería | Escanear.
  *
- * Los 6 modos de escaneo ya no están aquí: "Escanear" abre la cámara en modo Documento y el modo se cambia en el
- * selector de la propia cámara.
+ * - «Escanear» abre la cámara en el último modo usado desde Inicio ([HomePrefs.lastScanMode]).
+ * - Pulsación larga en un documento = selección múltiple (Compartir, Mover a la Bóveda, Eliminar); ••• = menú.
+ * - Eliminar no pregunta: oculta al instante y ofrece «Deshacer» unos segundos ([PendingDeletes]).
+ * - Vista (cuadrícula/lista) y orden se recuerdan entre arranques ([HomePrefsRepository]).
  */
 @Composable
 fun HomeScreen(
@@ -112,12 +146,41 @@ fun HomeScreen(
     onOpenObra: ((String) -> Unit)? = null,
     /** Abrir la Bóveda (documentos esenciales cifrados). null = sin entrada. */
     onVault: (() -> Unit)? = null,
+    /** «Mover a la Bóveda» sin Bóveda creada: abrirla para crearla y completar el traslado de [docId] después. */
+    onCreateVaultAndMove: ((docId: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    val documents by container.documents.listed.collectAsStateWithLifecycle()
+    val prefsRepo = remember { HomePrefsRepository(context.applicationContext) }
+    val prefsFlow = remember(prefsRepo) { prefsRepo.prefs }
+    val prefs by prefsFlow.collectAsStateWithLifecycle(initialValue = HomePrefsRepository.lastKnown)
+    fun updatePrefs(t: (HomePrefs) -> HomePrefs) {
+        scope.launch { runCatching { prefsRepo.update(t) } }
+    }
+
+    val allDocuments by container.documents.listed.collectAsStateWithLifecycle()
+    // Borrado con «Deshacer»: el ámbito sobrevive a la pantalla para completar el borrado aunque se salga de Inicio.
+    val deletes = remember {
+        PendingDeletes(CoroutineScope(SupervisorJob() + Dispatchers.IO)) { ids ->
+            ids.forEach { id -> runCatching { container.documents.delete(id) } }
+        }
+    }
+    val pending by deletes.pending.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) deletes.commitAll() }
+        lifecycle.addObserver(obs)
+        onDispose {
+            lifecycle.removeObserver(obs)
+            deletes.commitAll()
+        }
+    }
+    val documents = remember(allDocuments, pending, prefs.sort) {
+        homeSorted(if (pending.isEmpty()) allDocuments else allDocuments.filter { it.id !in pending }, prefs.sort)
+    }
+
     // Carpetas de obra (Foto GPS, solo canal libre): encima de los documentos
     val obras = if (onOpenObra != null) {
         val geo = container.geoPhotos
@@ -133,15 +196,37 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     /** Carpeta elegida en la fila de carpetas (null = todas). */
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
-    var gridMode by rememberSaveable { mutableStateOf(true) }
     var renameTarget by remember { mutableStateOf<Document?>(null) }
-    var deleteTarget by remember { mutableStateOf<Document?>(null) }
-    var vaultTarget by remember { mutableStateOf<Document?>(null) }
+    var vaultTargets by remember { mutableStateOf<List<Document>?>(null) }
+    var sortPicker by remember { mutableStateOf(false) }
+
+    // Selección múltiple (sobrevive a giros y a la muerte del proceso).
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable(stateSaver = stringSetSaver) { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(documents) {
+        // fuera de la selección lo que ya no está (borrado, movido a la Bóveda…)
+        val pruned = HomeSelection.prune(selected, documents.map { it.id })
+        if (pruned.size != selected.size) selected = pruned
+    }
+    fun exitSelection() {
+        selecting = false
+        selected = emptySet()
+    }
+    BackHandler(enabled = selecting) { exitSelection() }
+    BackHandler(enabled = !selecting && query.isNotEmpty()) { query = "" }
 
     // Tarea larga en curso (compartir PDF / duplicar) con su progreso.
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var busyProgress by remember { mutableFloatStateOf(-1f) }
     var busyJob by remember { mutableStateOf<Job?>(null) }
+
+    // «Ahora» para las fechas relativas («Hace 5 min»): se actualiza cada minuto mientras Inicio está visible.
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         if (uris.isNotEmpty()) onImportImages(uris)
@@ -154,12 +239,9 @@ fun HomeScreen(
         }
     }
 
-    // Búsqueda por título y por texto reconocido (OCR) de las páginas. Buscar en el texto OCR de cientos de
-    // páginas en cada tecla bloqueaba el hilo principal en gama baja: se hace en segundo plano con un pequeño
-    // retardo (las pulsaciones rápidas cancelan la búsqueda anterior). Sin consulta, la lista va directa.
+    // Búsqueda por título y por texto reconocido (OCR) en segundo plano con un pequeño retardo.
     var filtered by remember { mutableStateOf(documents) }
     val folders = remember(documents) { homeFolders(documents) }
-    // (la carpeta elegida ya no existe: se vuelve a "Todas")
     LaunchedEffect(folders) { if (folder != null && folders.none { it.first == folder }) folder = null }
     LaunchedEffect(documents, query, folder) {
         val q = query.trim()
@@ -173,7 +255,7 @@ fun HomeScreen(
         filtered = result
     }
 
-    fun runBusy(message: String, block: suspend (progress: (Float) -> Unit) -> Unit) {
+    fun runBusy(message: String, failure: String = "No se pudo completar la acción", block: suspend (progress: (Float) -> Unit) -> Unit) {
         if (busyJob != null) return
         busyJob = scope.launch {
             busyMessage = message
@@ -183,7 +265,7 @@ fun HomeScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                snackbar.showSnackbar(t.message ?: "Ocurrió un error")
+                snackbar.showSnackbar(userMessage(t, failure))
             } finally {
                 busyMessage = null
                 busyJob = null
@@ -191,29 +273,53 @@ fun HomeScreen(
         }
     }
 
+    /** Elimina con «Deshacer» (sin diálogo): oculta ya y borra al vencer el aviso. */
+    fun deleteWithUndo(docs: List<Document>) {
+        if (docs.isEmpty()) return
+        val batch = deletes.schedule(docs.map { it.id })
+        if (batch.isEmpty()) return
+        val text = if (docs.size == 1) "«${docs[0].title}» eliminado" else "${docs.size} documentos eliminados"
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val r = withTimeoutOrNull(PendingDeletes.UNDO_WINDOW_MS) {
+                snackbar.showSnackbar(text, actionLabel = "Deshacer", duration = SnackbarDuration.Indefinite)
+            }
+            if (r == null) snackbar.currentSnackbarData?.dismiss()
+            if (r == SnackbarResult.ActionPerformed) deletes.undo(batch)
+        }
+    }
+
+    fun shareDocs(docs: List<Document>) {
+        val withPages = docs.filter { it.pages.isNotEmpty() }
+        if (withPages.isEmpty()) {
+            scope.launch { snackbar.showSnackbar("Los documentos elegidos no tienen páginas") }
+            return
+        }
+        runBusy(if (withPages.size == 1) "Generando PDF…" else "Generando ${withPages.size} PDF…", "No se pudo generar el PDF") { progress ->
+            val names = uniqueShareNames(withPages.map { it.title })
+            val files = withPages.mapIndexed { i, d ->
+                buildSharePdf(container, d, { p -> progress((i + p) / withPages.size) }, names[i])
+            }
+            val intent = container.imageExporter.shareChooser(files, "application/pdf", "Compartir PDF")
+            try {
+                context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                snackbar.showSnackbar("No hay apps para compartir")
+            }
+        }
+    }
+
     fun actionsFor(doc: Document) = DocumentActions(
         onRename = { renameTarget = doc },
         onDuplicate = {
-            runBusy("Duplicando documento…") {
+            runBusy("Duplicando documento…", "No se pudo duplicar el documento") {
                 container.documents.duplicate(doc.id)
                 snackbar.showSnackbar("Documento duplicado")
             }
         },
-        onSharePdf = if (doc.pages.isEmpty()) null else {
-            {
-                runBusy("Generando PDF…") { progress ->
-                    val pdf = buildSharePdf(container, doc, progress)
-                    val intent = container.imageExporter.shareChooser(listOf(pdf), "application/pdf", "Compartir PDF")
-                    try {
-                        context.startActivity(intent)
-                    } catch (_: ActivityNotFoundException) {
-                        snackbar.showSnackbar("No hay apps para compartir")
-                    }
-                }
-            }
-        },
-        onDelete = { deleteTarget = doc },
-        onMoveToVault = if (onVault != null) { { vaultTarget = doc } } else null,
+        onSharePdf = if (doc.pages.isEmpty()) null else { { shareDocs(listOf(doc)) } },
+        onDelete = { deleteWithUndo(listOf(doc)) },
+        onMoveToVault = if (onVault != null) { { vaultTargets = listOf(doc) } } else null,
     )
 
     Box(Modifier.fillMaxSize()) {
@@ -225,8 +331,8 @@ fun HomeScreen(
             folders = folders,
             folder = folder,
             onFolderChange = { folder = it },
-            gridMode = gridMode,
-            onToggleGrid = { gridMode = !gridMode },
+            gridMode = prefs.gridMode,
+            onToggleGrid = { updatePrefs { it.copy(gridMode = !it.gridMode) } },
             actionsFor = { doc -> actionsFor(doc) },
             thumbnail = { doc, modifier ->
                 // Miniatura del procesado ACTUAL de la primera página (con su versión para la caché), en IO.
@@ -234,10 +340,13 @@ fun HomeScreen(
                 val thumb by produceState<VersionedFile?>(null, doc.id, first?.id, first?.thumbFile, first?.processedFile, first?.edits) {
                     value = first?.let { p -> withContext(Dispatchers.IO) { container.documents.displayThumb(doc.id, p) } }
                 }
-                Thumbnail(thumb, doc.mode, modifier, sizePx = if (gridMode) 0 else 200)
+                Thumbnail(thumb, doc.mode, modifier, sizePx = if (prefs.gridMode) 0 else 200)
             },
-            onOpenDocument = onOpenDocument,
-            onScan = { onScan(ScanMode.DOCUMENT) },
+            onOpenDocument = { id ->
+                if (selecting) selected = HomeSelection.toggle(selected, id) else onOpenDocument(id)
+            },
+            onScan = { onScan(prefs.lastScanMode) },
+            scanLabel = homeScanLabel(prefs.lastScanMode),
             onPickImages = pickImages,
             onCompressPdf = onCompressPdf,
             onSettings = onSettings,
@@ -249,6 +358,25 @@ fun HomeScreen(
             onOpenObra = onOpenObra,
             onNewObra = { newObra = true },
             onVault = onVault,
+            sort = prefs.sort,
+            onSort = { sortPicker = true },
+            selection = if (selecting) selected else null,
+            onStartSelection = { id ->
+                selecting = true
+                selected = if (id != null) setOf(id) else emptySet()
+            },
+            onSelectAll = { selected = HomeSelection.toggleAll(selected, filtered.map { it.id }) },
+            onExitSelection = ::exitSelection,
+            onShareSelected = { shareDocs(HomeSelection.ordered(selected, filtered.map { it.id }).mapNotNull { id -> documents.firstOrNull { it.id == id } }) },
+            onMoveSelected = if (onVault != null) {
+                { vaultTargets = HomeSelection.ordered(selected, documents.map { it.id }).mapNotNull { id -> documents.firstOrNull { it.id == id } } }
+            } else null,
+            onDeleteSelected = {
+                val docs = documents.filter { it.id in selected }
+                exitSelection()
+                deleteWithUndo(docs)
+            },
+            now = now,
         )
         ProgressHud(
             visible = busyMessage != null,
@@ -258,6 +386,15 @@ fun HomeScreen(
         )
     }
 
+    if (sortPicker) OptionsSheet(
+        title = "Ordenar por",
+        options = HomeSort.entries.toList(),
+        selected = prefs.sort,
+        label = { it.label },
+        description = { it.description },
+        onSelect = { s -> updatePrefs { it.copy(sort = s) } },
+        onDismiss = { sortPicker = false },
+    )
     if (newObra && onOpenObra != null) RenameDialog(
         initial = "",
         title = "Nueva obra",
@@ -266,35 +403,52 @@ fun HomeScreen(
         onConfirm = { name ->
             newObra = false
             scope.launch {
-                val geo = container.geoPhotos
-                val p = geo.createProject(name)
-                geo.addMonth(p.id, java.time.YearMonth.now())
-                geo.markUsed(p.id)
-                onOpenObra(p.id)
+                try {
+                    val geo = container.geoPhotos
+                    val p = geo.createProject(name)
+                    geo.addMonth(p.id, java.time.YearMonth.now())
+                    geo.markUsed(p.id)
+                    onOpenObra(p.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    snackbar.showSnackbar(userMessage(t, "No se pudo crear la obra"))
+                }
             }
         },
     )
     renameTarget?.let { doc ->
         RenameDialog(
             initial = doc.title,
-            onConfirm = { name -> scope.launch { runCatching { container.documents.rename(doc.id, name) } } },
+            onConfirm = { name ->
+                scope.launch {
+                    runCatching { container.documents.rename(doc.id, name) }
+                        .onFailure { t -> if (t !is CancellationException) snackbar.showSnackbar(userMessage(t, "No se pudo renombrar")) }
+                }
+            },
             onDismiss = { renameTarget = null },
         )
     }
-    vaultTarget?.let { doc ->
+    vaultTargets?.let { docs ->
+        val one = docs.singleOrNull()
         ConfirmDialog(
-            title = "¿Mover a la Bóveda?",
-            message = "«${doc.title}» se cifrará en la Bóveda y se borrará de la lista de documentos (también sus " +
-                "miniaturas y copias temporales). Solo se abrirá con tu huella o el PIN del teléfono.",
+            title = if (one != null) "¿Mover a la Bóveda?" else "¿Mover ${docs.size} documentos a la Bóveda?",
+            message = (if (one != null) "«${one.title}» se cifrará" else "Se cifrarán") +
+                " en la Bóveda y se borrará" + (if (one != null) "" else "n") + " de la lista de documentos (también " +
+                "miniaturas y copias temporales). Solo se abrirá" + (if (one != null) "" else "n") + " con tu huella o el PIN del teléfono.",
             confirmLabel = "Mover",
             icon = AppIcons.Lock,
             onConfirm = {
                 val vault = container.vault
                 if (vault.store.state.value == com.scannerpromax.vault.VaultState.NOT_CREATED) {
-                    scope.launch { snackbar.showSnackbar("Primero crea tu Bóveda") }
-                    onVault?.invoke()
-                } else runBusy("Cifrando en la Bóveda…") {
-                    val act = context.findFragmentActivity() ?: throw IllegalStateException("Sin actividad")
+                    // Sin Bóveda: se crea y el traslado se completa solo al terminar (un documento).
+                    if (one != null && onCreateVaultAndMove != null) onCreateVaultAndMove(one.id)
+                    else {
+                        scope.launch { snackbar.showSnackbar("Primero crea tu Bóveda") }
+                        onVault?.invoke()
+                    }
+                } else runBusy("Cifrando en la Bóveda…", "No se pudo mover a la Bóveda") { progress ->
+                    val act = context.findFragmentActivity() ?: throw IllegalStateException("No se pudo pedir la huella")
                     try {
                         com.scannerpromax.ui.vault.unlockVault(act, vault)
                     } catch (_: com.scannerpromax.ui.vault.VaultAuthCancelled) {
@@ -302,36 +456,40 @@ fun HomeScreen(
                     } catch (_: com.scannerpromax.vault.VaultKeyInvalidatedException) {
                         throw java.io.IOException("La clave de la Bóveda dejó de ser válida: ábrela para recuperarla")
                     }
+                    var moved = 0
                     try {
-                        vault.moveToVault(doc.id)
+                        docs.forEachIndexed { i, d ->
+                            vault.moveToVault(d.id)
+                            moved++
+                            progress((i + 1f) / docs.size)
+                        }
                     } finally {
                         // Desde Inicio: con «Inmediato» se vuelve a bloquear en el acto.
                         vault.onLeftVault()
+                        if (selecting) exitSelection()
                     }
-                    snackbar.showSnackbar("«${doc.title}» está ahora en la Bóveda")
+                    snackbar.showSnackbar(if (one != null) "«${one.title}» está ahora en la Bóveda" else "$moved documentos en la Bóveda")
                 }
             },
-            onDismiss = { vaultTarget = null },
-        )
-    }
-    deleteTarget?.let { doc ->
-        ConfirmDialog(
-            title = "¿Eliminar documento?",
-            message = "Se eliminará «${doc.title}» con sus ${doc.pages.size} página(s). Esta acción no se puede deshacer.",
-            confirmLabel = "Eliminar",
-            destructive = true,
-            icon = Icons.Rounded.DeleteOutline,
-            onConfirm = {
-                scope.launch {
-                    runCatching { container.documents.delete(doc.id) }
-                        .onSuccess { snackbar.showSnackbar("Documento eliminado") }
-                        .onFailure { snackbar.showSnackbar("No se pudo eliminar") }
-                }
-            },
-            onDismiss = { deleteTarget = null },
+            onDismiss = { vaultTargets = null },
         )
     }
 }
+
+/** Guardado de un conjunto de ids (selección) en el estado restaurable. */
+private val stringSetSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+
+/** Texto del botón Escanear: con un modo distinto de Documento, se dice cuál («Escanear DNI»). */
+internal fun homeScanLabel(mode: ScanMode): String = when (mode) {
+    ScanMode.DOCUMENT, ScanMode.PHOTO -> "Escanear"
+    ScanMode.ID_CARD -> "Escanear DNI"
+    ScanMode.BOOK -> "Escanear libro"
+    ScanMode.RECEIPT -> "Escanear recibo"
+    ScanMode.WHITEBOARD -> "Escanear pizarra"
+}
+
+/** Columnas que caben en [width] con celdas de al menos [min] y separación [gap]. */
+internal fun adaptiveColumns(width: Dp, min: Dp, gap: Dp): Int = max(1, floor(((width + gap) / (min + gap)).toDouble()).toInt())
 
 /**
  * Contenido visual de Inicio, sin dependencias del contenedor (lo usan [HomeScreen] y las capturas de prueba).
@@ -366,62 +524,105 @@ internal fun HomeContent(
     onOpenObra: ((String) -> Unit)? = null,
     onNewObra: () -> Unit = {},
     onVault: (() -> Unit)? = null,
+    scanLabel: String = "Escanear",
+    sort: HomeSort = HomeSort.MODIFIED,
+    onSort: (() -> Unit)? = null,
+    /** Selección múltiple: null = modo normal; si no, los ids elegidos. */
+    selection: Set<String>? = null,
+    onStartSelection: ((String?) -> Unit)? = null,
+    onSelectAll: () -> Unit = {},
+    onExitSelection: () -> Unit = {},
+    onShareSelected: () -> Unit = {},
+    onMoveSelected: (() -> Unit)? = null,
+    onDeleteSelected: () -> Unit = {},
+    now: Long = System.currentTimeMillis(),
 ) {
     val ui = MaterialTheme.ui
     val perf = LocalPerf.current
+    val win = windowSize()
+    val compactHeight = win.isCompactHeight
     var menuOpen by rememberSaveable { mutableStateOf(menuInitiallyOpen) }
     val gridState = rememberLazyGridState()
     val scrolled by remember { derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0 } }
     val totalPages = remember(documents) { documents.sumOf { it.pages.size } }
     val searching = query.isNotBlank()
+    val selecting = selection != null
+    // Sin la sección de Obras visible, Foto GPS sigue accesible desde el menú.
+    val obrasVisible = onOpenObra != null && obras.isNotEmpty()
 
-    val menuGroups = homeMenuGroups(gridMode, onToggleGrid, onPickImages, onCompressPdf, onSettings, onAlbums, onGeoPhoto, onVault)
+    val menuGroups = homeMenuGroups(
+        gridMode, onToggleGrid, onPickImages, onCompressPdf, onSettings, onAlbums,
+        onGeoPhoto = onGeoPhoto.takeIf { !obrasVisible }, onVault = onVault,
+        sort = sort, onSort = onSort,
+        onSelect = if (onStartSelection != null && documents.isNotEmpty()) { { onStartSelection(null) } } else null,
+    )
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(ui.groupedBackground),
     ) {
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val (safeL, safeR) = safeHorizontalInsets()
+        // Centrada con ancho máximo y márgenes seguros (muesca / barra de navegación lateral en horizontal).
+        val side = centeredSidePadding(maxWidth - safeL - safeR, GridMaxWidth, 20.dp)
+        val inner = (maxWidth - safeL - safeR - side * 2).coerceAtLeast(1.dp)
+        val gap = 14.dp
+        val columns = if (gridMode) adaptiveColumns(inner, DocumentCellMin, gap) else adaptiveColumns(inner, DocumentRowMin, gap)
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Fixed(if (gridMode) 2 else 1),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = statusTop, bottom = FloatingBarContentPadding + navBottom),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(
+                start = side + safeL,
+                end = side + safeR,
+                top = statusTop,
+                bottom = FloatingBarContentPadding + navBottom,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(gap),
             modifier = Modifier.fillMaxSize(),
         ) {
             fullItem("header") {
-                LargeTitleHeader(
-                    title = "Documentos",
-                    // El margen lateral ya lo da la lista.
-                    horizontalPadding = 0.dp,
-                    actions = {
-                        Box {
-                            IconCircleButton(AppIcons.More, contentDescription = "Más opciones", onClick = { menuOpen = true })
-                            MoreMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, groups = menuGroups)
-                        }
-                    },
-                )
+                if (selecting) {
+                    SelectionHeader(
+                        count = selection!!.size,
+                        allSelected = filtered.isNotEmpty() && selection.containsAll(filtered.map { it.id }),
+                        onSelectAll = onSelectAll,
+                        onCancel = onExitSelection,
+                    )
+                } else {
+                    LargeTitleHeader(
+                        title = "Documentos",
+                        // El margen lateral ya lo da la lista.
+                        horizontalPadding = 0.dp,
+                        titleStyle = if (compactHeight) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
+                        actions = {
+                            Box {
+                                IconCircleButton(AppIcons.More, contentDescription = "Más opciones", onClick = { menuOpen = true })
+                                MoreMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, groups = menuGroups)
+                            }
+                        },
+                    )
+                }
             }
-            fullItem("search") {
+            if (!selecting) fullItem("search") {
                 SearchField(
                     query = query,
                     onQueryChange = onQueryChange,
                     placeholder = "Buscar documentos o texto",
-                    modifier = Modifier.padding(top = 14.dp),
+                    modifier = Modifier.padding(top = if (compactHeight) 8.dp else 14.dp),
                 )
             }
-            if (folders.isNotEmpty()) fullItem("folders") {
-                FolderChips(folders, folder, onFolderChange, Modifier.padding(top = 12.dp))
+            if (folders.isNotEmpty() && !selecting) fullItem("folders") {
+                FolderChips(folders, folder, onFolderChange, Modifier.padding(top = 6.dp))
             }
             // Bóveda: carpeta con candado (sus documentos nunca salen en la lista ni en la búsqueda)
-            if (onVault != null && !searching) fullItem("vault") {
-                VaultEntry(onVault, Modifier.padding(top = 14.dp))
+            if (onVault != null && !searching && !selecting) fullItem("vault") {
+                VaultEntry(onVault, compact = compactHeight, modifier = Modifier.padding(top = if (folders.isEmpty()) 14.dp else 6.dp))
             }
             // Obras (Foto GPS): carpetas con el nombre grande; al buscar, solo las que coinciden
             val obrasShown = if (searching) obras.filter { it.nombre.contains(query.trim(), ignoreCase = true) } else obras
-            if (onOpenObra != null && obrasShown.isNotEmpty()) fullItem("obras") {
+            if (onOpenObra != null && obrasShown.isNotEmpty() && !selecting) fullItem("obras") {
                 com.scannerpromax.ui.geo.ObrasSection(
                     obrasShown, onOpen = onOpenObra, onAll = { onGeoPhoto?.invoke() }, onNew = onNewObra,
                 )
@@ -431,14 +632,14 @@ internal fun HomeContent(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = 20.dp, bottom = 14.dp),
+                            .padding(top = if (compactHeight) 12.dp else 20.dp, bottom = 14.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
-                            if (searching) "Resultados" else "Recientes",
+                            if (searching) "Resultados" else "Todos",
                             style = MaterialTheme.typography.titleLarge,
                             color = ui.label,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).semantics { heading() },
                         )
                         Text(
                             if (searching) countLabel(filtered.size, "resultado", "resultados")
@@ -456,20 +657,24 @@ internal fun HomeContent(
                 documents.isEmpty() -> fullItem("empty") {
                     QuietMessage(
                         title = "Sin documentos",
-                        message = "Pulsa Escanear para digitalizar tu primer documento o importa fotos desde la galería.",
+                        message = "Pulsa $scanLabel para digitalizar tu primer documento o importa fotos desde la galería.",
+                        compact = compactHeight,
                     )
                 }
                 filtered.isEmpty() -> fullItem("noResults") {
                     QuietMessage(
                         title = "Sin resultados",
-                        message = "No encontramos «${query.trim()}» en los títulos ni en el texto reconocido.",
+                        message = if (searching) "No encontramos «${query.trim()}» en los títulos ni en el texto reconocido."
+                        else "No hay documentos en esta carpeta.",
+                        compact = compactHeight,
                     )
                 }
                 else -> itemsIndexed(filtered, key = { _, d -> d.id }, contentType = { _, _ -> if (gridMode) "card" else "row" }) { index, doc ->
                     // Misma instancia mientras el documento no cambie: la tarjeta se salta la recomposición.
                     val actions = remember(doc) { actionsFor(doc) }
-                    // Sin animación de recolocación si el sistema tiene "Quitar animaciones".
                     val itemModifier = if (perf.reduceMotion) Modifier else Modifier.animateItem()
+                    val isSelected = selection?.let { doc.id in it }
+                    val startSel = onStartSelection?.let { f -> { f(doc.id) } }
                     if (gridMode) {
                         DocumentCard(
                             title = doc.title,
@@ -479,12 +684,15 @@ internal fun HomeContent(
                             mode = doc.mode,
                             onClick = { onOpenDocument(doc.id) },
                             actions = actions,
-                            modifier = itemModifier.padding(bottom = 18.dp),
+                            modifier = itemModifier.padding(bottom = 14.dp),
                             thumbnailContent = { thumbnail(doc, Modifier.fillMaxSize()) },
+                            selected = isSelected,
+                            onStartSelection = startSel,
+                            now = now,
                         )
                     } else {
                         val position = when {
-                            filtered.size == 1 -> ListPosition.Single
+                            columns > 1 || filtered.size == 1 -> ListPosition.Single
                             index == 0 -> ListPosition.First
                             index == filtered.lastIndex -> ListPosition.Last
                             else -> ListPosition.Middle
@@ -498,8 +706,11 @@ internal fun HomeContent(
                             onClick = { onOpenDocument(doc.id) },
                             actions = actions,
                             position = position,
-                            modifier = itemModifier,
+                            modifier = if (columns > 1) itemModifier.padding(bottom = 10.dp) else itemModifier,
                             thumbnailContent = { thumbnail(doc, Modifier.fillMaxSize()) },
+                            selected = isSelected,
+                            onStartSelection = startSel,
+                            now = now,
                         )
                     }
                 }
@@ -516,7 +727,20 @@ internal fun HomeContent(
             )
         }
 
-        HomeActionBar(onPickImages = onPickImages, onScan = onScan, onTakePhoto = onTakePhoto, modifier = Modifier.align(Alignment.BottomCenter))
+        val fade = if (compactHeight) 96.dp else 150.dp
+        if (selecting) {
+            val n = selection!!.size
+            FloatingBar(Modifier.align(Alignment.BottomCenter), fillWidth = true, fadeHeight = fade) {
+                FloatingBarItem(AppIcons.Share, "Compartir", onClick = onShareSelected, enabled = n > 0)
+                if (onMoveSelected != null) FloatingBarItem(AppIcons.Lock, "A la Bóveda", onClick = onMoveSelected, enabled = n > 0)
+                FloatingBarItem(AppIcons.Trash, "Eliminar", onClick = onDeleteSelected, enabled = n > 0, tint = ui.red)
+            }
+        } else {
+            HomeActionBar(
+                onPickImages = onPickImages, onScan = onScan, onTakePhoto = onTakePhoto,
+                modifier = Modifier.align(Alignment.BottomCenter), scanLabel = scanLabel, fadeHeight = fade,
+            )
+        }
 
         SnackbarHost(
             snackbar,
@@ -530,15 +754,61 @@ internal fun HomeContent(
     }
 }
 
+/** Cabecera del modo selección: «Cancelar» · «N seleccionados» · «Todos / Ninguno». */
+@Composable
+private fun SelectionHeader(count: Int, allSelected: Boolean, onSelectAll: () -> Unit, onCancel: () -> Unit) {
+    val ui = MaterialTheme.ui
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderTextButton("Cancelar", onCancel)
+        Text(
+            HomeSelection.title(count),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = ui.label,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        HeaderTextButton(if (allSelected) "Ninguno" else "Todos", onSelectAll)
+    }
+}
+
+@Composable
+private fun HeaderTextButton(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        color = MaterialTheme.ui.accent,
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier
+            .heightIn(min = MinTouchTarget)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+    )
+}
+
 /**
  * Cápsula flotante de Inicio: Galería | Escanear y, en el canal libre, «Tomar foto» (Foto GPS) al lado, mismo estilo y
  * altura. Con los dos botones se usan márgenes compactos y pueden encogerse (texto con «…») en pantallas estrechas.
  */
 @Composable
-internal fun HomeActionBar(onPickImages: () -> Unit, onScan: () -> Unit, onTakePhoto: (() -> Unit)?, modifier: Modifier = Modifier) {
+internal fun HomeActionBar(
+    onPickImages: () -> Unit,
+    onScan: () -> Unit,
+    onTakePhoto: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    scanLabel: String = "Escanear",
+    fadeHeight: Dp = 150.dp,
+) {
     val ui = MaterialTheme.ui
     val two = onTakePhoto != null
-    FloatingBar(modifier) {
+    FloatingBar(modifier, fadeHeight = fadeHeight) {
         IconCircleButton(
             icon = AppIcons.Gallery,
             contentDescription = "Importar de la galería",
@@ -549,7 +819,7 @@ internal fun HomeActionBar(onPickImages: () -> Unit, onScan: () -> Unit, onTakeP
             elevation = 0.dp,
         )
         PrimaryCapsuleButton(
-            text = "Escanear", icon = AppIcons.Scan, onClick = onScan, compact = two,
+            text = scanLabel, icon = AppIcons.Scan, onClick = onScan, compact = two,
             modifier = if (two) Modifier.weight(1f, fill = false) else Modifier,
         )
         if (onTakePhoto != null) PrimaryCapsuleButton(
@@ -563,10 +833,11 @@ internal fun HomeActionBar(onPickImages: () -> Unit, onScan: () -> Unit, onTakeP
 internal fun homeTakePhotoAction(libre: Boolean, go: () -> Unit): (() -> Unit)? = if (libre) go else null
 
 /**
- * Opciones del menú ••• de Inicio (maqueta "Menu"), en grupos separados por la banda gris.
- * "Seleccionar" y "Ordenar" de la maqueta NO se muestran: la app no tiene selección múltiple ni orden configurable
- * (siempre por fecha de modificación) y el rediseño no añade funciones.
+ * Opciones del menú ••• de Inicio, en grupos separados por la banda gris. Sin duplicados de lo que ya está a la vista:
+ * Galería (botón de la barra) y Bóveda (fila con candado) no se repiten; Foto GPS solo si no se ve la sección Obras
+ * (la decide quien llama pasando [onGeoPhoto] o null). [onPickImages] y [onVault] se conservan por compatibilidad.
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun homeMenuGroups(
     gridMode: Boolean,
     onToggleGrid: () -> Unit,
@@ -576,33 +847,35 @@ internal fun homeMenuGroups(
     onAlbums: () -> Unit = {},
     onGeoPhoto: (() -> Unit)? = null,
     onVault: (() -> Unit)? = null,
+    sort: HomeSort = HomeSort.MODIFIED,
+    onSort: (() -> Unit)? = null,
+    onSelect: (() -> Unit)? = null,
 ): List<List<MoreMenuItem>> = listOf(
-    listOf(
+    listOfNotNull(
+        onSelect?.let { MoreMenuItem("Seleccionar", AppIcons.Select, onClick = it) },
         if (gridMode) MoreMenuItem("Ver como lista", AppIcons.List, onClick = onToggleGrid)
         else MoreMenuItem("Ver como cuadrícula", AppIcons.Grid, onClick = onToggleGrid),
+        onSort?.let { MoreMenuItem("Ordenar: ${sort.label.lowercase()}", AppIcons.Sort, onClick = it) },
     ),
-    listOf(
-        MoreMenuItem("Importar fotos", AppIcons.ImportPhotos, onClick = onPickImages),
+    listOfNotNull(
         MoreMenuItem("Comprimir PDF", AppIcons.Compress, onClick = onCompressPdf),
-        MoreMenuItem("Álbum / Diseño libre", AppIcons.Grid, onClick = onAlbums),
-    ) + listOfNotNull(
+        MoreMenuItem("Álbum / Diseño libre", AppIcons.Album, onClick = onAlbums),
         onGeoPhoto?.let { MoreMenuItem("Foto GPS (obras)", AppIcons.Camera, onClick = it) },
-        onVault?.let { MoreMenuItem("Bóveda", AppIcons.Lock, onClick = it) },
     ),
     listOf(MoreMenuItem("Ajustes", AppIcons.Settings, onClick = onSettings)),
 )
 
 /** Estado vacío sobrio: título y una línea gris centrados, sin ilustraciones. */
 @Composable
-private fun QuietMessage(title: String, message: String) {
+private fun QuietMessage(title: String, message: String, compact: Boolean = false) {
     val ui = MaterialTheme.ui
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(top = 72.dp, start = 24.dp, end = 24.dp),
+            .padding(top = if (compact) 16.dp else 72.dp, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(AppIcons.Document, contentDescription = null, tint = ui.tertiaryLabel, modifier = Modifier.size(44.dp))
+        Icon(AppIcons.Document, contentDescription = null, tint = ui.tertiaryLabel, modifier = Modifier.size(if (compact) 32.dp else 44.dp))
         Spacer(Modifier.height(14.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, color = ui.label, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
@@ -624,30 +897,14 @@ internal fun homeFolders(docs: List<Document>): List<Pair<String, String>> =
 private fun FolderChips(folders: List<Pair<String, String>>, selected: String?, onSelect: (String?) -> Unit, modifier: Modifier = Modifier) {
     androidx.compose.foundation.lazy.LazyRow(
         modifier.fillMaxWidth(),
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "all") { FolderChip("Todas", selected == null) { onSelect(null) } }
+        item(key = "all") { PillChip("Todas", selected == null, onClick = { onSelect(null) }) }
         items(folders.size, key = { folders[it].first }) { i ->
             val (k, label) = folders[i]
-            FolderChip(label, selected == k) { onSelect(if (selected == k) null else k) }
+            PillChip(label, selected == k, onClick = { onSelect(if (selected == k) null else k) })
         }
     }
-}
-
-@Composable
-private fun FolderChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val ui = MaterialTheme.ui
-    Text(
-        label,
-        style = MaterialTheme.typography.bodySmall,
-        fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
-        color = if (selected) ui.onAccent else ui.label,
-        modifier = Modifier
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-            .background(if (selected) ui.accent else ui.card)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    )
 }
 
 private const val SEARCH_DEBOUNCE_MS = 150L
@@ -656,31 +913,31 @@ private fun LazyGridScope.fullItem(key: String, content: @Composable () -> Unit)
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
 }
 
-/** Entrada de la Bóveda en Inicio: fila tipo carpeta con candado. */
+/** Entrada de la Bóveda en Inicio: fila tipo carpeta con candado (más baja con poca altura, p. ej. en horizontal). */
 @Composable
-private fun VaultEntry(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun VaultEntry(onClick: () -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
     val ui = MaterialTheme.ui
     Row(
         modifier
             .fillMaxWidth()
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(ui.card)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(40.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .size(if (compact) 32.dp else 40.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(ui.accent.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(22.dp))
+            Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(if (compact) 18.dp else 22.dp))
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text("Bóveda", style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = ui.label)
-            Text(
+            Text("Bóveda", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ui.label)
+            if (!compact) Text(
                 "DNI y documentos esenciales · cifrados, con tu huella",
                 style = MaterialTheme.typography.bodySmall,
                 color = ui.secondaryLabel,
