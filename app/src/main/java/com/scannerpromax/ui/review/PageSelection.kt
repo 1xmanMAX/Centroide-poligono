@@ -32,6 +32,13 @@ internal object PageSelection {
         return pages.filter { it.id in set }
     }
 
+    /**
+     * Páginas a las que se aplica la hoja de filtro: desde la barra en modo selección, solo las marcadas; desde el menú
+     * ••• («Filtro para todas las páginas») o fuera del modo selección, TODAS (null). Nunca una selección anterior.
+     */
+    fun filterTargets(fromMenu: Boolean, selectionMode: Boolean, pages: List<Page>, selected: Collection<String>): List<String>? =
+        if (fromMenu || !selectionMode) null else inOrder(pages, selected).map { it.id }
+
     /** Cabecera: "Selecciona páginas", "1 seleccionada", "3 seleccionadas". */
     fun title(count: Int): String = when (count) {
         0 -> "Selecciona páginas"

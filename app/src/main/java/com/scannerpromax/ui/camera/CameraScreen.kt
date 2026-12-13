@@ -780,10 +780,10 @@ private fun CameraContent(
     val modeState by rememberUpdatedState(mode)
     val busy by rememberUpdatedState(capturing || finishing || !ready || reviewing)
     val blurryState by rememberUpdatedState(quality.blurry)
-    val framesNeeded = if (container.deviceTier.isLowRam || container.deviceTier.cores <= 4) 8 else 14
+    // Autocaptura por TIEMPO estable (~0,75 s), igual en gama baja y alta (ver [AutoCaptureGate]).
+    val gate = remember { AutoCaptureGate() }
     LaunchedEffect(engine) {
         var prev: LiveDetection? = null
-        var stable = 0
         var cooldownUntil = 0L
         engine.detection.collect { det ->
             smoothed.submit(det, System.currentTimeMillis())
@@ -793,13 +793,11 @@ private fun CameraContent(
             val eligible = det != null && autoCapture && modeState != ScanMode.PHOTO && !busy &&
                 now >= cooldownUntil && det.confidence >= 0.55f && normalizedArea(det) >= 0.12f &&
                 (det.neuralAgree != false || det.confidence >= com.scannerpromax.imaging.LiveNeuralTracker.CLASSIC_SURE)
-            stable = if (!eligible) 0 else if (prev != null && maxCornerShift(prev!!, det!!) < 0.022f) stable + 1 else 1
+            val shift = if (det != null && prev != null) maxCornerShift(prev!!, det) else null
             prev = det
-            // Con imagen borrosa no se completa la cuenta: se espera a que el usuario sujete firme.
-            if (blurryState && stable >= framesNeeded - 1) stable = framesNeeded - 1
-            stableProgress = (stable.toFloat() / framesNeeded).coerceIn(0f, 1f)
-            if (stable >= framesNeeded) {
-                stable = 0
+            val fire = gate.submit(eligible, shift, det?.let { normalizedArea(it) } ?: 0f, blurryState, now)
+            stableProgress = gate.progress
+            if (fire) {
                 stableProgress = 0f
                 cooldownUntil = now + 2_500L
                 captureNow(auto = true)

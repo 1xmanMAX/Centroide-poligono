@@ -152,9 +152,9 @@ internal fun CardSideResult(
         busy = true
         try {
             val b = processor.previewCardSide(preview, quadPx, side, common)
-            val old = shown
+            // Sin recycle() del anterior: el cuadro en curso aún puede dibujarlo («trying to use a recycled bitmap»);
+            // es una vista pequeña y la libera el recolector.
             shown = b to b.asImageBitmap()
-            old?.first?.recycle()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -162,7 +162,7 @@ internal fun CardSideResult(
             busy = false
         }
     }
-    DisposableEffect(Unit) { onDispose { shown?.first?.recycle(); shown = null } }
+    DisposableEffect(Unit) { onDispose { shown = null } }
     Box(modifier, contentAlignment = Alignment.Center) {
         val s = shown
         if (s != null) {
@@ -433,7 +433,7 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
                         CardToolButton("Editar anverso", onClick = { tab = 1 })
                         if (slots[1] != null) {
                             CardToolButton("Editar reverso", onClick = { tab = 2 })
-                            CardToolButton("⇅ Intercambiar", onClick = { slots = listOf(slots[1], slots[0]) })
+                            CardToolButton("Intercambiar caras", onClick = { slots = listOf(slots[1], slots[0]) })
                             CardToolButton("Quitar reverso", onClick = { slots = listOf(slots[0], null) })
                         } else {
                             CardToolButton("Añadir reverso", onClick = { askReplace = 1 }, loading = detecting)
@@ -504,7 +504,12 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
                     AlertAction("Hacer una foto", bold = true) { replacing = i },
                     AlertAction("Elegir de la galería") {
                         galleryTarget = i
-                        gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        try {
+                            gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            galleryTarget = null
+                            toast("No hay una galería disponible")
+                        }
                     },
                     AlertAction("Cancelar") { },
                 ),

@@ -79,8 +79,6 @@ import com.scannerpromax.album.P
 import com.scannerpromax.album.SlotPreset
 import com.scannerpromax.album.StickerFit
 import com.scannerpromax.di.AppContainer
-import com.scannerpromax.domain.ExportQuality
-import com.scannerpromax.domain.ImageFormat
 import com.scannerpromax.ui.components.AlertAction
 import com.scannerpromax.ui.components.AppIcons
 import com.scannerpromax.ui.components.ConfirmDialog
@@ -251,6 +249,23 @@ internal fun AlbumEditorScreen(
             }
             onCropSlot(target.first, target.second, rel)
         }
+    }
+
+    // Android 7-9: escribir en Descargas/Galería necesita el permiso de almacenamiento (igual que Exportar).
+    var pendingSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val action = pendingSave
+        pendingSave = null
+        if (ok && action != null) action() else if (!ok) toast("Se necesita permiso de almacenamiento para guardar")
+    }
+    fun withStorage(action: () -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingSave = action
+            storagePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else action()
     }
 
     BackHandler { if (selectedId != null) selectedId = null else exit() }
@@ -495,10 +510,12 @@ internal fun AlbumEditorScreen(
                     item {
                         NavigationRow("Guardar PDF en Descargas", icon = AppIcons.Download, onClick = {
                             dismiss()
-                            runBusy("Generando PDF…") {
-                                val f = container.albumExporter.exportPdf(latest()) { busyProgress = it }
-                                container.imageExporter.savePdfToDownloads(f, a.title)
-                                toast("PDF guardado en Descargas")
+                            withStorage {
+                                runBusy("Generando PDF…") {
+                                    val f = container.albumExporter.exportPdf(latest()) { busyProgress = it }
+                                    container.imageExporter.savePdfToDownloads(f, a.title)
+                                    toast("PDF guardado en Descargas")
+                                }
                             }
                         })
                     }
@@ -517,10 +534,13 @@ internal fun AlbumEditorScreen(
                     item {
                         NavigationRow("Guardar en la galería", icon = AppIcons.Gallery, onClick = {
                             dismiss()
-                            runBusy("Generando imágenes…") {
-                                val files = container.albumExporter.exportImages(latest()) { busyProgress = it }
-                                container.imageExporter.saveToGallery(files, ImageFormat.JPEG, ExportQuality.MAX, a.title)
-                                toast("Imágenes guardadas en la galería")
+                            withStorage {
+                                runBusy("Generando imágenes…") {
+                                    val files = container.albumExporter.exportImages(latest()) { busyProgress = it }
+                                    // Ya son JPEG de 300 ppp: se copian tal cual (sin recomprimir: más rápido y sin pérdida)
+                                    files.forEach { f -> container.imageExporter.copyToGallery(f, f.name, "image/jpeg") }
+                                    toast("Imágenes guardadas en la galería")
+                                }
                             }
                         })
                     }

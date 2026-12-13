@@ -18,6 +18,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -103,6 +111,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +147,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/** Ancho máximo del panel y de las herramientas en pantallas anchas (tablets en vertical). */
+internal val EditorMaxPanelWidth = 600.dp
+
+/** Disposición del editor (lógica pura). */
+internal object EditorLayout {
+    /** ¿Dos paneles? Más ancho que alto (móvil en horizontal, tablet apaisada). */
+    fun isWide(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp * 1.05f
+    /** Ancho del panel lateral: 340 dp (o el 42 % en pantallas estrechas), hasta 420 dp en tablets. */
+    fun sidePanelWidth(widthDp: Float): Float = (widthDp * 0.42f).coerceIn(280f, if (widthDp >= 1000f) 420f else 360f).coerceAtMost(widthDp * 0.5f)
+}
 
 internal enum class EditorTool(val label: String, val icon: ImageVector) {
     CROP("Recortar", AppIcons.Crop),
@@ -187,6 +209,8 @@ fun EditorScreen(
     var eraseMode by rememberSaveable { mutableStateOf(EraseMode.HEAL) }
     var showOriginal by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
+    /** Guardando para salir o cambiar de página (bloquea un segundo toque mientras se lanza). */
+    var committing by remember { mutableStateOf(false) }
     var quadOnEnterCrop by remember { mutableStateOf<Quad?>(null) }
     var bulkProgress by remember { mutableStateOf<Float?>(null) }
     var bulkMessage by remember { mutableStateOf("") }
@@ -268,11 +292,17 @@ fun EditorScreen(
 
     /** Guarda (si hay cambios) y después ejecuta [after]. */
     fun saveThen(after: () -> Unit) {
-        if (session.saving || session.loading) return
+        // Doble toque en «Listo»: el segundo se ignora (antes lanzaba otro guardado y avisaba de un fallo falso).
+        if (session.saving || session.loading || committing) return
+        committing = true
         scope.launch {
-            if (!ensureQuadValid()) return@launch
-            if (tool == EditorTool.CROP) dropStrokesIfCropChanged(notify = false)
-            if (!session.hasChanges || session.save()) after() else toast("No se pudo guardar la página")
+            try {
+                if (!ensureQuadValid()) return@launch
+                if (tool == EditorTool.CROP) dropStrokesIfCropChanged(notify = false)
+                if (!session.hasChanges || session.save()) after() else toast("No se pudo guardar la página")
+            } finally {
+                committing = false
+            }
         }
     }
 
@@ -363,31 +393,15 @@ fun EditorScreen(
 
     ForcedDarkTheme {
     Box(Modifier.fillMaxSize().background(EditorBackground)) {
-        Column(Modifier.fillMaxSize()) {
-            // ------------------------------------------------ barra superior: Cancelar | ‹ Página X de N › | Listo
-            EditorTopBar(
-                title = when {
-                    erasing -> "Borrado manual"
-                    pageLabel != null -> pageLabel
-                    else -> "Editar página"
-                },
-                canPrev = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex > 0,
-                canNext = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex >= 0 && pageIndex < pages.size - 1,
-                showPager = pages.size > 1 && pageIndex >= 0 && !erasing,
-                onPrev = { goToPage(pageIndex - 1) },
-                onNext = { goToPage(pageIndex + 1) },
-                onCancel = { requestExit() },
-                onDone = { saveAndExit() },
-                doneEnabled = !session.loading && quadValid && bulkJob == null,
-                saving = session.saving,
-            )
-
+        // Disposición adaptativa: en horizontal (o pantalla ancha) vista previa a la izquierda y panel + herramientas a
+        // la derecha; en vertical, todo en columna con el panel limitado a un ancho cómodo (tablets).
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        val wide = EditorLayout.isWide(maxWidth.value, maxHeight.value)
+        val sideW = EditorLayout.sidePanelWidth(maxWidth.value).dp
+        val previewArea: @Composable (Modifier) -> Unit = { m ->
             // ------------------------------------------------ vista previa centrada
             Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
+                m.padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 val src = session.sourceImage
@@ -451,14 +465,23 @@ fun EditorScreen(
                 ProcessingBadge(session, hidden = tool == EditorTool.CROP, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
             }
 
+        }
+        val hintArea: @Composable () -> Unit = {
             // Antes / después: mantener pulsado. En borrado manual, la ayuda de gestos.
-            Box(Modifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 when {
                     erasing -> Text("1 dedo: borrar · 2 dedos: zoom", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp, style = MaterialTheme.typography.bodySmall)
                     !session.loading && tool != EditorTool.CROP -> HoldForOriginal(showOriginal) { showOriginal = it }
                 }
+                // Deshacer / rehacer de cualquier cambio (filtro, ajustes, recorte, giro, limpieza, zonas, trazos)
+                if (!session.loading && !erasing) {
+                    UndoRedoButton(AppIcons.Undo, "Deshacer", session.canUndo, Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) { session.undo() }
+                    UndoRedoButton(AppIcons.Redo, "Rehacer", session.canRedo, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) { session.redo() }
+                }
             }
 
+        }
+        val idChipsArea: @Composable () -> Unit = {
             // ------------------------------------------------ DNI: cada cara por separado
             val idCard = session.edits.idCard
             if (idCard != null && onEditIdCard != null && !session.loading && !erasing) {
@@ -472,11 +495,14 @@ fun EditorScreen(
                 }
             }
 
+        }
+        val panelArea: @Composable () -> Unit = {
             // ------------------------------------------------ panel de la herramienta (encima de las herramientas)
             // Altura mínima común + animateContentSize: la imagen no salta al cambiar de herramienta.
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .widthIn(max = EditorMaxPanelWidth)
                     .padding(top = 4.dp)
                     .heightIn(min = 132.dp)
                     .then(if (perf.reduceMotion) Modifier else Modifier.animateContentSize(tween(perf.duration(220)))),
@@ -493,10 +519,11 @@ fun EditorScreen(
                             onBrushRadius = { brushRadius = it },
                             mode = eraseMode,
                             onMode = { eraseMode = it },
-                            canUndo = session.edits.eraseStrokes.isNotEmpty(),
+                            canUndo = session.canUndo,
+                            canClear = session.edits.eraseStrokes.isNotEmpty(),
                             canRedo = session.canRedo,
-                            onUndo = { session.undoStroke() },
-                            onRedo = { session.redoStroke() },
+                            onUndo = { session.undo() },
+                            onRedo = { session.redo() },
                             onClear = { session.clearStrokes() },
                             onDone = { erasing = false },
                         )
@@ -541,11 +568,13 @@ fun EditorScreen(
                 }
             }
 
+        }
+        val toolsArea: @Composable () -> Unit = {
             // ------------------------------------------------ 4 herramientas
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .then(if (wide) Modifier else Modifier.navigationBarsPadding())
                     .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -553,6 +582,51 @@ fun EditorScreen(
                     ToolTab(t, selected = t == tool && !erasing, enabled = !session.loading) { selectTool(t) }
                 }
             }
+        }
+        Column(Modifier.fillMaxSize()) {
+            // ------------------------------------------------ barra superior: Cancelar | ‹ Página X de N › | Listo
+            EditorTopBar(
+                title = when {
+                    erasing -> "Borrado manual"
+                    pageLabel != null -> pageLabel
+                    else -> "Editar página"
+                },
+                canPrev = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex > 0,
+                canNext = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex >= 0 && pageIndex < pages.size - 1,
+                showPager = pages.size > 1 && pageIndex >= 0 && !erasing,
+                onPrev = { goToPage(pageIndex - 1) },
+                onNext = { goToPage(pageIndex + 1) },
+                onCancel = { requestExit() },
+                onDone = { saveAndExit() },
+                doneEnabled = !session.loading && quadValid && bulkJob == null,
+                saving = session.saving,
+            )
+
+            if (wide) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        previewArea(Modifier.weight(1f).fillMaxWidth())
+                        hintArea()
+                    }
+                    Column(
+                        Modifier.width(sideW).fillMaxHeight().navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
+                            idChipsArea()
+                            panelArea()
+                        }
+                        toolsArea()
+                    }
+                }
+            } else {
+                previewArea(Modifier.weight(1f).fillMaxWidth())
+                hintArea()
+                idChipsArea()
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { panelArea() }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Box(Modifier.widthIn(max = EditorMaxPanelWidth)) { toolsArea() } }
+            }
+        }
         }
 
         ProgressHud(
@@ -791,9 +865,30 @@ internal fun HoldForOriginal(showing: Boolean, onShow: (Boolean) -> Unit) {
                     onShow(false)
                 })
             }
-            .semantics { contentDescription = "Mantén pulsado para ver el original" }
+            // TalkBack no puede mantener pulsado: un toque alterna original / resultado.
+            .semantics {
+                contentDescription = if (showing) "Viendo el original" else "Ver el original"
+                stateDescription = if (showing) "Original" else "Resultado"
+                role = Role.Switch
+                onClick(label = if (showing) "Ver el resultado" else "Ver el original") { onShow(!showing); true }
+            }
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
+}
+
+/** Botón de deshacer/rehacer del editor (área táctil de 48 dp). */
+@Composable
+private fun UndoRedoButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = if (enabled) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.25f), modifier = Modifier.size(22.dp))
+    }
 }
 
 /**
@@ -1163,6 +1258,7 @@ private fun ErasePanel(
     mode: EraseMode,
     onMode: (EraseMode) -> Unit,
     canUndo: Boolean,
+    canClear: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -1186,7 +1282,7 @@ private fun ErasePanel(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PanelButton(AppIcons.Undo, "Deshacer", Modifier.weight(1f), enabled = canUndo, onClick = onUndo)
             PanelButton(AppIcons.Redo, "Rehacer", Modifier.weight(1f), enabled = canRedo, onClick = onRedo)
-            PanelButton(AppIcons.Trash, "Borrar todo", Modifier.weight(1f), enabled = canUndo, onClick = onClear)
+            PanelButton(AppIcons.Trash, "Borrar todo", Modifier.weight(1f), enabled = canClear, onClick = onClear)
             PanelButton(AppIcons.Check, "Listo", Modifier.weight(1f), onClick = onDone)
         }
     }

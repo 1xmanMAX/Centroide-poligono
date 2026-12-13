@@ -123,10 +123,48 @@ internal class EditorSession(
     private var photoKey: PageEdits? = null
     private var photoJob: Job? = null
 
-    /** Pila de rehacer para los trazos de borrado. */
-    private val redoStack = ArrayList<EraseStroke>()
+    /** Deshacer/rehacer de TODAS las ediciones (filtro, ajustes, recorte, giro, limpieza, zonas y trazos). */
+    private val history = EditHistory<PageEdits>()
+    var canUndo by mutableStateOf(false)
+        private set
     var canRedo by mutableStateOf(false)
         private set
+    /** true mientras se aplica un deshacer/rehacer (no se registra como cambio nuevo). */
+    private var restoring = false
+
+    private fun syncHistoryFlags() { canUndo = history.canUndo; canRedo = history.canRedo }
+
+    /** Tipo de cambio (para agrupar los seguidos del mismo tipo en un solo paso de deshacer). */
+    private fun changeKind(a: PageEdits, b: PageEdits): String = when {
+        a.eraseStrokes != b.eraseStrokes && b.eraseStrokes.isEmpty() -> "clearStrokes"
+        a.eraseStrokes != b.eraseStrokes -> "stroke${b.eraseStrokes.size}"
+        a.quad != b.quad || a.manualQuad != b.manualQuad -> "quad"
+        a.adjustments != b.adjustments -> "adjust"
+        a.filter != b.filter -> "filter${b.filter}"
+        a.rotation != b.rotation -> "rotate${System.nanoTime()}"
+        a.photoZones != b.photoZones -> "zones"
+        else -> "other${System.nanoTime()}"
+    }
+
+    /** Deshace el último cambio (cualquiera). */
+    fun undo() = restore(history.undo(edits))
+
+    /** Rehace el último cambio deshecho. */
+    fun redo() = restore(history.redo(edits))
+
+    /** El próximo cambio abre un paso nuevo (al soltar una esquina o un slider). */
+    fun endGesture() = history.breakMerge()
+
+    private fun restore(target: PageEdits?) {
+        target ?: return
+        val before = edits
+        restoring = true
+        try { update(target) } finally { restoring = false }
+        syncHistoryFlags()
+        if (before.quad != target.quad || before.rotation != target.rotation || before.autoDeskew != target.autoDeskew ||
+            before.autoDewarp != target.autoDewarp || before.geoRotation != target.geoRotation
+        ) regenerateThumbs()
+    }
 
     private var source: Bitmap? = null
     private var thumbSource: Bitmap? = null
@@ -246,6 +284,10 @@ internal class EditorSession(
     fun update(newEdits: PageEdits, refresh: Boolean = true) {
         // otro recorte: las imágenes a mano se llevan al recorte nuevo (están en el marco del procesado)
         val old = edits
+        if (!restoring && newEdits != old && !loading) {
+            history.record(old, changeKind(old, newEdits), android.os.SystemClock.uptimeMillis())
+            syncHistoryFlags()
+        }
         edits = if (newEdits.photoZones != null && newEdits.photoZones == old.photoZones && newEdits.quad != old.quad) {
             val p = page
             newEdits.copy(photoZones = PhotoZoneMath.remapQuad(newEdits.photoZones, old, newEdits, p?.width ?: sourceWidth, p?.height ?: sourceHeight))
@@ -349,7 +391,6 @@ internal class EditorSession(
     fun setAutoDeskew(enabled: Boolean): Boolean {
         if (edits.autoDeskew == enabled) return false
         val hadStrokes = edits.eraseStrokes.isNotEmpty()
-        redoStack.clear(); canRedo = false
         update(edits.copy(autoDeskew = enabled, eraseStrokes = emptyList(), geoRotation = null))
         regenerateThumbs()
         return hadStrokes
@@ -362,7 +403,6 @@ internal class EditorSession(
     fun setAutoDewarp(enabled: Boolean): Boolean {
         if (edits.autoDewarp == enabled) return false
         val hadStrokes = edits.eraseStrokes.isNotEmpty()
-        redoStack.clear(); canRedo = false
         update(edits.copy(autoDewarp = enabled, eraseStrokes = emptyList(), geoRotation = null))
         regenerateThumbs()
         return hadStrokes
@@ -376,7 +416,6 @@ internal class EditorSession(
     fun rotate(clockwise: Boolean) {
         val aspect = previewAspect() ?: currentAspect()
         val rot = ((edits.rotation + if (clockwise) 90 else 270) % 360 + 360) % 360
-        redoStack.clear(); canRedo = false
         val before = edits
         update(PageRotation.withRotation(edits, rot, aspect))
         rotateFilterThumbs(before, edits)
@@ -400,26 +439,11 @@ internal class EditorSession(
     }
 
     fun addStroke(stroke: EraseStroke) {
-        redoStack.clear(); canRedo = false
         update(edits.copy(eraseStrokes = edits.eraseStrokes + stroke))
     }
 
-    fun undoStroke() {
-        val list = edits.eraseStrokes
-        if (list.isEmpty()) return
-        redoStack.add(list.last()); canRedo = true
-        update(edits.copy(eraseStrokes = list.dropLast(1)))
-    }
-
-    fun redoStroke() {
-        if (redoStack.isEmpty()) return
-        val s = redoStack.removeAt(redoStack.size - 1)
-        canRedo = redoStack.isNotEmpty()
-        update(edits.copy(eraseStrokes = edits.eraseStrokes + s))
-    }
-
+    /** «Borrar todo» de los trazos: se puede deshacer como cualquier otro cambio. */
     fun clearStrokes() {
-        redoStack.clear(); canRedo = false
         update(edits.copy(eraseStrokes = emptyList()))
     }
 

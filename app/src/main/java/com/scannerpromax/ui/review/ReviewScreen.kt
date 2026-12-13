@@ -492,7 +492,10 @@ fun ReviewScreen(
             MoreMenuItem("Carpeta…", AppIcons.Folder, enabled = d != null) { showFolder = true },
         ),
         listOf(
-            MoreMenuItem("Filtro para todas las páginas", AppIcons.Wand, enabled = order.isNotEmpty()) { showApplyAll = true },
+            MoreMenuItem("Filtro para todas las páginas", AppIcons.Wand, enabled = order.isNotEmpty()) {
+                filterTargets = PageSelection.filterTargets(fromMenu = true, selectionMode, order, selectedIds)
+                showApplyAll = true
+            },
             MoreMenuItem("Unir con otro documento…", AppIcons.Duplicate, enabled = d != null) { showMerge = true },
         ),
     ) + listOf(
@@ -594,7 +597,7 @@ fun ReviewScreen(
                 order.isEmpty() -> toast("No hay páginas")
                 selectionMode && selectedIds.isEmpty() -> toast("Selecciona alguna página")
                 else -> {
-                    filterTargets = if (selectionMode) selectedPages().map { it.id } else null
+                    filterTargets = PageSelection.filterTargets(fromMenu = false, selectionMode, order, selectedIds)
                     showApplyAll = true
                 }
             }
@@ -682,8 +685,8 @@ fun ReviewScreen(
         ApplyAllSheet(
             initial = (targets ?: order).firstOrNull()?.edits?.filter?.uiFilter ?: FilterType.DEFAULT,
             count = targets?.size,
-            onDismiss = { showApplyAll = false },
-            onApply = { f, lines -> showApplyAll = false; applyToAll(f, lines, targets ?: order.toList()) },
+            onDismiss = { showApplyAll = false; filterTargets = null },
+            onApply = { f, lines -> showApplyAll = false; filterTargets = null; applyToAll(f, lines, targets ?: order.toList()) },
         )
     }
 
