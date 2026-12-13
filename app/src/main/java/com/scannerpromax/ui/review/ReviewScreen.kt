@@ -1,5 +1,10 @@
 package com.scannerpromax.ui.review
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
@@ -223,6 +229,14 @@ fun ReviewScreen(
         }
     }
 
+    // B10: capturas que quedaron a medias si Android cerró la app (una vez por proceso; llegan a su documento).
+    LaunchedEffect(Unit) {
+        reviewAppScope.launch {
+            val n = runCatching { com.scannerpromax.ui.camera.CaptureJournal.recover(container) }.getOrDefault(0)
+            if (n > 0) Toast.makeText(context.applicationContext, if (n == 1) "Se recuperó 1 captura que quedó a medias" else "Se recuperaron $n capturas que quedaron a medias", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Orden local (permite arrastrar sin esperar al disco).
     val order = remember { mutableStateListOf<Page>() }
     /** Página abierta en el visor a pantalla completa (índice en [order]), o null. */
@@ -295,7 +309,7 @@ fun ReviewScreen(
     var bulkMessage by remember { mutableStateOf("") }
     var bulkJob by remember { mutableStateOf<Job?>(null) }
 
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    fun toast(msg: String) = Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show()
 
     fun commitOrder(ids: List<String>) {
         val current = doc?.pages?.map { it.id }?.filter { it !in pendingDeletes }
@@ -384,7 +398,8 @@ fun ReviewScreen(
         if (bulkJob != null) return
         val pages = targets
         if (pages.isEmpty()) return
-        bulkJob = scope.launch {
+        // B17: en el ámbito de la app: salir de la pantalla ya no deja el filtro aplicado a medias (solo «Cancelar»).
+        bulkJob = reviewAppScope.launch {
             bulkProgress = 0f
             var failed = 0
             try {
@@ -412,6 +427,33 @@ fun ReviewScreen(
         }
     }
 
+    /** B15: compartir el PDF en un toque, con las opciones de Ajustes (las mismas que «Compartir PDF» en Inicio). */
+    fun quickSharePdf() {
+        val d0 = doc ?: return
+        if (bulkJob != null) return
+        val pages = order.toList()
+        if (pages.isEmpty()) { toast("No hay páginas"); return }
+        bulkJob = scope.launch {
+            bulkMessage = "Generando PDF…"
+            bulkProgress = 0f
+            try {
+                val pdf = com.scannerpromax.ui.home.buildSharePdf(container, d0.copy(pages = pages)) { p -> bulkProgress = p }
+                try {
+                    context.startActivity(container.imageExporter.shareChooser(listOf(pdf), "application/pdf", "Compartir PDF"))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    toast("No hay apps para compartir")
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                toast("No se pudo generar el PDF")
+            } finally {
+                bulkProgress = null
+                bulkJob = null
+            }
+        }
+    }
+
     fun merge(source: Document) {
         if (bulkJob != null) return
         bulkJob = scope.launch {
@@ -423,10 +465,35 @@ fun ReviewScreen(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                toast("No se pudieron unir: ${t.message ?: "error"}")
+                toast(UserError.message(t, "No se pudieron unir los documentos"))
             } finally {
                 bulkProgress = null
                 bulkJob = null
+            }
+        }
+    }
+
+    /** Páginas girándose ahora (un doble toque no gira dos veces a la vez sobre el mismo archivo). */
+    val rotating = remember { mutableStateListOf<String>() }
+
+    /** Gira 90° a la derecha SIN reprocesar (el procesado y la miniatura se giran sin pérdidas; ver [PageRotation]). */
+    fun rotatePage(pageId: String) {
+        if (pageId in rotating) return
+        rotating += pageId
+        reviewAppScope.launch {
+            try {
+                val p = repo.getPage(docId, pageId) ?: return@launch
+                val f = withContext(Dispatchers.IO) { repo.processedFileIfReady(docId, p) }
+                val aspect = f?.let { withContext(Dispatchers.IO) { com.scannerpromax.imaging.BitmapIO.decodeBounds(it.absolutePath) } }
+                    ?.let { (w, h) -> if (w > 0 && h > 0) w.toFloat() / h else null } ?: (p.width.toFloat() / p.height.coerceAtLeast(1))
+                val rot = (p.edits.rotation + 90) % 360
+                repo.updateEdits(docId, pageId, com.scannerpromax.imaging.PageRotation.withRotation(p.edits, rot, aspect))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                Toast.makeText(context.applicationContext, "No se pudo girar la página", Toast.LENGTH_SHORT).show()
+            } finally {
+                rotating -= pageId
             }
         }
     }
@@ -474,6 +541,9 @@ fun ReviewScreen(
     BackHandler(enabled = importing) { importJob?.cancel() }
 
     val d = doc
+    // Capturas que aún se mejoran (se llegó desde la cámara sin esperar): hojas «Procesando…» al final.
+    val pendingMap by com.scannerpromax.ui.camera.PendingCaptures.state.collectAsState()
+    val pendingCaptures = pendingMap[docId] ?: 0
 
     if (showAiRebuild) {
         com.scannerpromax.ui.docgen.AiRebuildSheet(
@@ -492,7 +562,10 @@ fun ReviewScreen(
             MoreMenuItem("Carpeta…", AppIcons.Folder, enabled = d != null) { showFolder = true },
         ),
         listOf(
-            MoreMenuItem("Filtro para todas las páginas", AppIcons.Wand, enabled = order.isNotEmpty()) { showApplyAll = true },
+            MoreMenuItem("Filtro para todas las páginas", AppIcons.Wand, enabled = order.isNotEmpty()) {
+                filterTargets = PageSelection.filterTargets(fromMenu = true, selectionMode, order, selectedIds)
+                showApplyAll = true
+            },
             MoreMenuItem("Unir con otro documento…", AppIcons.Duplicate, enabled = d != null) { showMerge = true },
         ),
     ) + listOf(
@@ -524,7 +597,8 @@ fun ReviewScreen(
         subtitle = d?.let { reviewSubtitle(order, it.mode, it.category) },
         pages = order,
         loading = d == null || !loaded,
-        showEmpty = order.isEmpty() && pendingDeletes.isEmpty(),
+        showEmpty = order.isEmpty() && pendingDeletes.isEmpty() && pendingCaptures == 0,
+        pendingCaptures = pendingCaptures,
         gridState = gridState,
         draggingKey = reorder.draggingKey,
         displacementFor = { reorder.displacementFor(it) },
@@ -587,6 +661,7 @@ fun ReviewScreen(
                 exitSelection()
             }
         },
+        onQuickShare = if (callerMode == null) ({ quickSharePdf() }) else null,
         onAddCamera = { d?.let { onAddPages(it.mode) } },
         onAddGallery = { openGallery() },
         onFilter = {
@@ -594,7 +669,7 @@ fun ReviewScreen(
                 order.isEmpty() -> toast("No hay páginas")
                 selectionMode && selectedIds.isEmpty() -> toast("Selecciona alguna página")
                 else -> {
-                    filterTargets = if (selectionMode) selectedPages().map { it.id } else null
+                    filterTargets = PageSelection.filterTargets(fromMenu = false, selectionMode, order, selectedIds)
                     showApplyAll = true
                 }
             }
@@ -638,6 +713,8 @@ fun ReviewScreen(
                 onRetake = onRetakePage?.let { r -> { p: Page -> viewerIndex = null; r(p.id) } },
                 onEditIdSide = onEditIdSide?.let { r -> { p: Page, side: Int -> viewerIndex = null; reopenViewerPageId = p.id; r(p.id, side) } },
                 onDismissIssues = { p -> scope.launch { runCatching { repo.dismissIssues(docId, p.id) } } },
+                onRotate = { p -> rotatePage(p.id) },
+                onDelete = { p -> viewerIndex = null; deleteWithUndo(listOf(p)) },
             )
         }
         // Vuelta del editor: se reabre el visor en la página editada (ya con su procesado nuevo). Solo en la composición
@@ -682,8 +759,8 @@ fun ReviewScreen(
         ApplyAllSheet(
             initial = (targets ?: order).firstOrNull()?.edits?.filter?.uiFilter ?: FilterType.DEFAULT,
             count = targets?.size,
-            onDismiss = { showApplyAll = false },
-            onApply = { f, lines -> showApplyAll = false; applyToAll(f, lines, targets ?: order.toList()) },
+            onDismiss = { showApplyAll = false; filterTargets = null },
+            onApply = { f, lines -> showApplyAll = false; filterTargets = null; applyToAll(f, lines, targets ?: order.toList()) },
         )
     }
 
@@ -769,6 +846,8 @@ internal fun ReviewContent(
     loading: Boolean,
     showEmpty: Boolean,
     gridState: LazyGridState,
+    /** Capturas aún en proceso (hojas «Procesando…» al final de la rejilla). */
+    pendingCaptures: Int = 0,
     draggingKey: String?,
     displacementFor: (String) -> Offset?,
     gridGestures: Modifier,
@@ -781,6 +860,8 @@ internal fun ReviewContent(
     onFilter: () -> Unit,
     onExport: () -> Unit,
     snackbar: SnackbarHostState,
+    /** Compartir el PDF en un toque con las opciones de Ajustes; null = sin botón. */
+    onQuickShare: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     selectedIds: Set<String> = emptySet(),
     onCancelSelection: () -> Unit = {},
@@ -825,7 +906,7 @@ internal fun ReviewContent(
             horizontalPadding = pad,
         ) {
             Box {
-                IconCircleButton(AppIcons.More, "Más opciones del documento", { docMenu = true }, size = 36.dp, iconSize = 18.dp, enabled = title != null)
+                IconCircleButton(AppIcons.More, "Más opciones del documento", { docMenu = true }, Modifier.minimumInteractiveComponentSize(), size = 36.dp, iconSize = 18.dp, enabled = title != null)
                 MoreMenu(expanded = docMenu, onDismissRequest = { docMenu = false }, groups = docMenuGroups, width = 280.dp)
             }
         }
@@ -833,13 +914,13 @@ internal fun ReviewContent(
 
     Box(Modifier.fillMaxSize().background(ui.groupedBackground)) {
         when {
-            loading -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            loading -> Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 header(20.dp)
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ui.secondaryLabel, strokeWidth = 3.dp)
                 }
             }
-            showEmpty -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            showEmpty -> Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 header(20.dp)
                 EmptyMessage(
                     title = "Este documento está vacío",
@@ -863,6 +944,8 @@ internal fun ReviewContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
+                    // B1: en horizontal, el notch / la barra de navegación lateral no tapan la rejilla.
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 20.dp)
                     .then(gridGestures),
             ) {
@@ -912,6 +995,9 @@ internal fun ReviewContent(
                         onClick = { onPageClick(index) },
                     )
                 }
+                items(pendingCaptures, key = { "pending_$it" }, contentType = { "pending" }) { i ->
+                    ProcessingCell(pages.size + i + 1)
+                }
                 item(key = FOOTER_KEY, span = { GridItemSpan(maxLineSpan) }) {
                     Spacer(Modifier.height(FloatingBarContentPadding + navBottom))
                 }
@@ -952,6 +1038,7 @@ internal fun ReviewContent(
                         )
                     }
                     FloatingBarItem(AppIcons.Wand, "Filtro", onFilter)
+                    if (onQuickShare != null) FloatingBarItem(AppIcons.Document, "PDF", onQuickShare, Modifier.semantics { contentDescription = "Compartir PDF" }, enabled = pages.isNotEmpty())
                 }
                 PrimaryCapsuleButton(primaryLabel ?: "Exportar", onClick = onExport, icon = AppIcons.Share, enabled = pages.isNotEmpty(), height = 48.dp)
             }
@@ -1045,7 +1132,7 @@ internal fun SelectionHeader(
             Spacer(Modifier.weight(1f))
             if (menuGroups.isNotEmpty()) {
                 Box {
-                    IconCircleButton(AppIcons.More, "Más opciones de las páginas seleccionadas", { menu = true }, size = 32.dp, iconSize = 16.dp)
+                    IconCircleButton(AppIcons.More, "Más opciones de las páginas seleccionadas", { menu = true }, Modifier.minimumInteractiveComponentSize(), size = 32.dp, iconSize = 16.dp)
                     MoreMenu(expanded = menu, onDismissRequest = { menu = false }, groups = menuGroups, width = 280.dp)
                 }
                 Spacer(Modifier.width(4.dp))
@@ -1153,6 +1240,27 @@ private fun PageCell(
     }
 }
 
+/** Hoja de una captura que aún se está mejorando (B8). */
+@Composable
+private fun ProcessingCell(number: Int) {
+    val ui = MaterialTheme.ui
+    val shape = RoundedCornerShape(10.dp)
+    Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "Página $number, procesando" }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(0.72f).clip(shape).background(if (ui.isDark) Color(0xFF2C2C2E) else Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(Modifier.size(26.dp), color = ui.secondaryLabel, strokeWidth = 2.5.dp)
+                Spacer(Modifier.height(10.dp))
+                Text("Procesando…", style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("$number", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = ui.tertiaryLabel)
+    }
+}
+
 /** Miniatura de una página (procesado actual, el mismo que el visor y la exportación). */
 @Composable
 internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, number: Int, modifier: Modifier) {
@@ -1161,8 +1269,11 @@ internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, n
     // Miniatura = reducción del procesado ACTUAL (misma imagen que el visor y la exportación). Se elige en segundo
     // plano; si falta o es de otra versión de las ediciones, se regenera desde el procesado (nunca se muestra el
     // original sin procesar mientras tanto, salvo que el procesado no se pueda generar).
+    // B16: «resuelto» = ya se buscó la miniatura; sin modelo tras resolver, o si Coil falla, se muestra el error.
+    var resolved by remember(page.id) { mutableStateOf(false) }
     val model by produceState<VersionedFile?>(initialValue = null, page.id, page.thumbFile, page.processedFile, page.edits) {
         value = withContext(Dispatchers.IO) { repo.displayThumb(docId, page) }
+        if (value != null) resolved = true
         if (withContext(Dispatchers.IO) { repo.thumbFile(docId, page) } == null) {
             val ok = runCatching { repo.processedFile(docId, page) }.isSuccess
             value = withContext(Dispatchers.IO) {
@@ -1172,6 +1283,7 @@ internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, n
             // Miniatura antigua (480 px) regenerada en el mismo archivo: nueva versión -> nueva clave de caché.
             value = withContext(Dispatchers.IO) { repo.displayThumb(docId, page) }
         }
+        resolved = true
     }
     // Miniatura nítida: Coil decodifica al tamaño REAL de la celda en píxeles, tomado de las restricciones del
     // AsyncImage. Clave de caché con la versión del archivo.
@@ -1184,13 +1296,30 @@ internal fun PageThumbnail(container: AppContainer, docId: String, page: Page, n
                 .build()
         }
     }
-    AsyncImage(
-        model = request,
-        contentDescription = "Página $number",
-        contentScale = ContentScale.Fit,
-        filterQuality = FilterQuality.High,
-        modifier = modifier,
-    )
+    var loaded by remember(model?.cacheKey) { mutableStateOf(false) }
+    var failed by remember(model?.cacheKey) { mutableStateOf(false) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AsyncImage(
+            model = request,
+            contentDescription = "Página $number",
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.High,
+            onSuccess = { loaded = true; failed = false },
+            onError = { failed = true },
+            modifier = Modifier.matchParentSize(),
+        )
+        val ui = MaterialTheme.ui
+        when {
+            failed || (resolved && model == null) -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+            ) {
+                Icon(AppIcons.Warning, null, tint = ui.orange, modifier = Modifier.size(22.dp))
+                Text("No se pudo cargar", style = MaterialTheme.typography.labelSmall, color = ui.secondaryLabel)
+            }
+            !loaded -> CircularProgressIndicator(Modifier.size(20.dp), color = ui.secondaryLabel, strokeWidth = 2.dp)
+        }
+    }
 }
 
 /** Hoja "Filtro para todas las páginas". [onApply] recibe el filtro y si quitar rayas (null = no tocar). */
@@ -1285,7 +1414,7 @@ private class GridReorderState(
     private var initialOffset = Offset.Zero
     private var accumulated by mutableStateOf(Offset.Zero)
 
-    private fun isPageKey(k: Any?) = k is String && k != HEADER_KEY && k != FOOTER_KEY
+    private fun isPageKey(k: Any?) = k is String && k != HEADER_KEY && k != FOOTER_KEY && !k.startsWith("pending_")
 
     fun start(pos: Offset): Boolean {
         val item = gridState.layoutInfo.visibleItemsInfo.firstOrNull {

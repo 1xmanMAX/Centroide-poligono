@@ -1,5 +1,14 @@
 package com.scannerpromax.ui.export
 
+import androidx.compose.runtime.SideEffect
+import com.scannerpromax.ui.review.UserError
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
@@ -159,7 +168,7 @@ import kotlin.math.sqrt
 internal enum class ExportKind { PDF, IMAGES, TXT, DOCX }
 private enum class ExportAction { SAVE, SHARE }
 
-private data class Progress(val value: Float, val message: String)
+private typealias Progress = ExportProgress
 
 /**
  * PDF generado y cuántas páginas quedaron sin texto reconocido (el OCR falló en ellas) o, en el PDF reconstruido,
@@ -212,13 +221,25 @@ fun ExportScreen(
     // Páginas con maquetación de la IA (DocLayout) para el PDF reconstruido; -1 = aún sin contar.
     var aiPages by remember { mutableIntStateOf(-1) }
 
-    val progressFlow = remember { MutableStateFlow<Progress?>(null) }
+    // B35: el progreso y el trabajo viven en [ExportJobs] (siguen al salir de la pantalla; al volver se ven otra vez).
+    val progressFlow = remember(docId) { ExportJobs.progressFlow(docId) }
     val progress by progressFlow.collectAsState()
-    var job by remember { mutableStateOf<Job?>(null) }
+    var job by remember { mutableStateOf<Job?>(ExportJobs.job(docId)) }
+    LaunchedEffect(job) { job?.join(); job = null }
+    DisposableEffect(docId) {
+        ExportJobs.visible += docId
+        onDispose { ExportJobs.visible -= docId }
+    }
     var pendingAction by remember { mutableStateOf<ExportAction?>(null) }
     var lastSaved by remember { mutableStateOf<String?>(null) }
     // Lo último guardado (Uris de MediaStore) para ofrecer "Abrir" y "Compartir" en la tarjeta de éxito.
     var savedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // B38: la tarjeta «Guardado…» describe la ÚLTIMA exportación; si cambian las opciones deja de ser cierta.
+    var savedFor by remember { mutableStateOf<List<Any?>?>(null) }
+    val optionsNow = listOf(kind, pageSize, quality, imageFormat, textMode, textPlacement, usePassword, optimizeSize, pageIds)
+    if (savedFor != null && savedFor != optionsNow && lastSaved != null) {
+        SideEffect { lastSaved = null; savedUris = emptyList(); savedFor = null }
+    }
     var savedMime by remember { mutableStateOf("application/pdf") }
     var seenDoc by remember { mutableStateOf(false) }
     // PDF ya generado con las mismas opciones: compartir y guardar no lo regeneran.
@@ -242,6 +263,8 @@ fun ExportScreen(
             pageSize = s.pdfPageSize
             quality = s.exportQuality
             textMode = s.pdfTextMode
+            // B37: último formato usado (PDF / imágenes / texto / Word) y formato de imagen.
+            ExportMemory.load(context)?.let { (k, f) -> kind = k; if (f != null) imageFormat = f }
             defaultsLoaded = true
         }
     }
@@ -272,7 +295,8 @@ fun ExportScreen(
         if (fileName.isBlank()) fileName = sanitize(t)
     }
 
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+    // (contexto de la aplicación: la exportación puede terminar con la pantalla ya cerrada)
+    fun toast(msg: String) = Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show()
 
     fun pdfKey(d: Document): String =
         // Sin updatedAt: guardar el OCR que faltaba actualiza el documento y obligaba a regenerar el PDF
@@ -352,13 +376,14 @@ fun ExportScreen(
             return
         }
         ocrWarning = null
-        job = scope.launch {
+        if (ExportJobs.job(docId) != null) { toast("Ya se está exportando este documento"); return }
+        job = ExportJobs.start(context, docId, d.title) {
             progressFlow.value = Progress(0f, "Preparando…")
             try {
                 val name = fileNameOr(fileName, d.title)
                 when (kind) {
                     ExportKind.PDF -> {
-                        val built = buildPdf(d) ?: return@launch
+                        val built = buildPdf(d) ?: return@start
                         val pdf = built.file
                         if (built.missingText > 0) ocrWarning = built.missingText to action
                         if (action == ExportAction.SAVE) {
@@ -367,6 +392,7 @@ fun ExportScreen(
                             savedUris = listOf(uri)
                             savedMime = "application/pdf"
                             lastSaved = "PDF guardado en Descargas/EscanerProMax"
+                            savedFor = optionsNow
                             toast(
                                 when {
                                     built.missingText > 0 -> "PDF guardado. ${missingTextMessage(built.missingText)}"
@@ -391,6 +417,7 @@ fun ExportScreen(
                             savedUris = container.imageExporter.saveToGallery(files, imageFormat, quality, name)
                             savedMime = imageFormat.mime
                             lastSaved = "${files.size} ${if (files.size == 1) "imagen guardada" else "imágenes guardadas"} en Galería (EscanerProMax)"
+                            savedFor = optionsNow
                             toast("Guardado en la Galería")
                         } else {
                             val out = container.imageExporter.exportToCache(files, imageFormat, quality, name)
@@ -402,7 +429,7 @@ fun ExportScreen(
                         val ocrs = recognizeAll(d, 0f, 0.85f)
                         if (ocrs.all { it == null || it.displayText.isBlank() }) {
                             toast("No se encontró texto en el documento")
-                            return@launch
+                            return@start
                         }
                         ocrs.count { it == null }.takeIf { it > 0 }?.let { ocrWarning = it to action }
                         progressFlow.value = Progress(0.9f, if (format == TextFormat.DOCX) "Generando documento Word…" else "Generando texto…")
@@ -413,16 +440,18 @@ fun ExportScreen(
                             savedUris = listOf(uri)
                             savedMime = format.mime
                             lastSaved = "${format.label} guardado en Descargas/EscanerProMax"
+                            savedFor = optionsNow
                             toast("Guardado en Descargas")
                         } else {
                             context.startActivity(container.imageExporter.shareChooser(listOf(file), format.mime, "Compartir texto"))
                         }
                     }
                 }
+                ExportMemory.save(context, kind, imageFormat)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                toast("No se pudo exportar: ${t.message ?: "error desconocido"}")
+                toast(UserError.message(t, "No se pudo exportar"))
             } finally {
                 progressFlow.value = null
                 job = null
@@ -445,7 +474,11 @@ fun ExportScreen(
         }
     }
 
-    BackHandler { if (job != null) job?.cancel() else onBack() }
+    // Atrás con una exportación en curso: se sale y la exportación SIGUE (notificación con progreso y «Cancelar»).
+    BackHandler {
+        if (job != null) toast("La exportación sigue en segundo plano")
+        onBack()
+    }
 
     fun openSaved() {
         val uri = savedUris.firstOrNull() ?: return
@@ -480,9 +513,9 @@ fun ExportScreen(
 
     val d = doc
     val estimate: Long? = d?.takeIf { it.pages.isNotEmpty() }?.let { dd ->
-        remember(dd, quality, kind, imageFormat, textMode, textPlacement, aiPages) {
+        remember(dd, quality, kind, imageFormat, textMode, textPlacement, aiPages, optimizeSize) {
             when (kind) {
-                ExportKind.PDF -> estimatePdfBytes(dd, quality, textMode, container.deviceTier.maxWorkingPixels, aiPages)
+                ExportKind.PDF -> estimatePdfBytes(dd, quality, textMode, container.deviceTier.maxWorkingPixels, aiPages, optimizeSize)
                 ExportKind.IMAGES -> estimateBytes(dd, quality, imageFormat, container.deviceTier.maxWorkingPixels)
                 ExportKind.TXT -> estimateTextChars(dd) + 64L
                 ExportKind.DOCX -> estimateTextChars(dd) / 3 + 3_000L
@@ -524,7 +557,7 @@ fun ExportScreen(
         ocrWarningCount = ocrWarning?.first,
         onRetry = { ocrWarning?.second?.let { start(it) } },
         busy = progress != null,
-        onCancel = { if (job != null) job?.cancel() else onBack() },
+        onCancel = { if (job != null) ExportJobs.cancel(docId) else onBack() },
         onSave = { start(ExportAction.SAVE) },
         onShare = { start(ExportAction.SHARE) },
         thumbnail = { p, i, m -> ExportThumb(container, docId, p, i, m) },
@@ -538,7 +571,7 @@ fun ExportScreen(
             visible = pr != null,
             message = pr?.message ?: "",
             progress = pr?.value,
-            onCancel = { job?.cancel() },
+            onCancel = { ExportJobs.cancel(docId) },
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -662,10 +695,15 @@ internal fun ExportSheetContent(
     }
 
     // Fondo atenuado detrás de la hoja (simula la pantalla anterior) y la hoja con esquinas de 14 dp.
-    Box(Modifier.fillMaxSize().background(if (ui.isDark) Color(0xFF1C1C1E) else Color(0xFF1C1C1E))) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
         Column(
             Modifier
-                .fillMaxSize()
+                // B1/B3: insets laterales y hoja centrada con ancho máximo en tablets / horizontal.
+                .align(Alignment.TopCenter)
+                .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(top = 10.dp)
                 .clip(SheetShape)
@@ -1023,7 +1061,17 @@ private fun estimateTextChars(doc: Document): Long =
     doc.pages.sumOf { p -> (p.ocrEditedText ?: p.ocrText)?.length?.toLong() ?: 1_800L }
 
 /** PDF: imágenes (si el modo las lleva) + capa de texto + páginas de texto + fuente incrustada. */
-private fun estimatePdfBytes(doc: Document, quality: ExportQuality, mode: PdfTextMode, maxPixels: Int, aiPages: Int = 0): Long {
+internal fun estimatePdfBytes(doc: Document, quality: ExportQuality, mode: PdfTextMode, maxPixels: Int, aiPages: Int = 0, optimize: Boolean = false): Long {
+    val raw = estimatePdfBytesRaw(doc, quality, mode, maxPixels, aiPages)
+    if (!optimize || !mode.hasImages) return raw
+    // B36: «Optimizar tamaño» (pdfsqueeze) recomprime las imágenes en color/gris; las de 1 bit apenas cambian.
+    val n = doc.pages.size.coerceAtLeast(1)
+    val binary = doc.pages.count { it.edits.filter == FilterType.BLACK_WHITE || it.edits.filter == FilterType.ECO_INK }
+    val factor = (binary * 0.97 + (n - binary) * 0.8) / n
+    return (raw * factor).toLong()
+}
+
+private fun estimatePdfBytesRaw(doc: Document, quality: ExportQuality, mode: PdfTextMode, maxPixels: Int, aiPages: Int): Long {
     val chars = estimateTextChars(doc)
     if (mode == PdfTextMode.RECONSTRUIDO) {
         // Páginas reconstruidas: texto vectorial + fuentes + recortes (~15 % de la imagen); el resto, imagen entera.
@@ -1076,3 +1124,19 @@ private fun formatBytes(b: Long): String = when {
     else -> "$b B"
 }
 
+/** B37: recuerda el último tipo de exportación (y formato de imagen) entre usos de la pantalla. */
+internal object ExportMemory {
+    private const val PREFS = "export_memory"
+    fun load(context: android.content.Context): Pair<ExportKind, ImageFormat?>? = runCatching {
+        val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        val k = p.getString("kind", null)?.let { n -> ExportKind.entries.firstOrNull { it.name == n } } ?: return null
+        k to p.getString("imageFormat", null)?.let { n -> ImageFormat.entries.firstOrNull { it.name == n } }
+    }.getOrNull()
+
+    fun save(context: android.content.Context, kind: ExportKind, imageFormat: ImageFormat) {
+        runCatching {
+            context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+                .putString("kind", kind.name).putString("imageFormat", imageFormat.name).apply()
+        }
+    }
+}

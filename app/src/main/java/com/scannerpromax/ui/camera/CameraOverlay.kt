@@ -39,6 +39,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 
 /** Relación de aspecto ISO ID-1 (85.6 x 54 mm). */
 internal const val ID_CARD_RATIO = 85.6f / 54f
@@ -67,14 +68,21 @@ internal data class FrameMapping(val scale: Float, val offsetX: Float, val offse
     }
 }
 
-/** Rectángulo guía de la tarjeta en coordenadas de la vista. */
+/**
+ * Rectángulo guía de la tarjeta en coordenadas de la vista. En vertical, el 86 % del ancho; en horizontal (o en vistas
+ * bajas) se limita al 62 % del alto para que el marco quepa entero y el recorte guiado no salga del encuadre.
+ */
 internal fun idCardGuideRect(viewW: Float, viewH: Float): Rect {
-    val w = viewW * 0.86f
+    val w = min(viewW * 0.86f, viewH * GUIDE_MAX_H * ID_CARD_RATIO)
     val h = w / ID_CARD_RATIO
     val cx = viewW / 2f
-    val cy = viewH * 0.44f
+    // Algo por encima del centro (deja sitio al aviso de abajo), sin salirse nunca por arriba ni por abajo.
+    val cy = (viewH * 0.44f).coerceIn(h / 2f, max(h / 2f, viewH - h / 2f))
     return Rect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
 }
+
+/** Alto máximo del marco del DNI (fracción del alto de la vista). */
+private const val GUIDE_MAX_H = 0.62f
 
 /**
  * Estado del cuadrilátero suavizado. Las esquinas se interpolan exponencialmente hacia la última detección

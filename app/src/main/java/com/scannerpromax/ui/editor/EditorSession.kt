@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.editor
 
+import com.scannerpromax.ui.review.UserError
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.runtime.Stable
@@ -22,6 +23,7 @@ import com.scannerpromax.domain.Quad
 import com.scannerpromax.imaging.BitmapIO
 import com.scannerpromax.imaging.DeviceProfiler
 import com.scannerpromax.imaging.ImageEnhancer
+import com.scannerpromax.imaging.Par
 import com.scannerpromax.imaging.PageRotation
 import com.scannerpromax.imaging.PerspectiveCorrector
 import com.scannerpromax.imaging.PhotoZoneMath
@@ -123,10 +125,48 @@ internal class EditorSession(
     private var photoKey: PageEdits? = null
     private var photoJob: Job? = null
 
-    /** Pila de rehacer para los trazos de borrado. */
-    private val redoStack = ArrayList<EraseStroke>()
+    /** Deshacer/rehacer de TODAS las ediciones (filtro, ajustes, recorte, giro, limpieza, zonas y trazos). */
+    private val history = EditHistory<PageEdits>()
+    var canUndo by mutableStateOf(false)
+        private set
     var canRedo by mutableStateOf(false)
         private set
+    /** true mientras se aplica un deshacer/rehacer (no se registra como cambio nuevo). */
+    private var restoring = false
+
+    private fun syncHistoryFlags() { canUndo = history.canUndo; canRedo = history.canRedo }
+
+    /** Tipo de cambio (para agrupar los seguidos del mismo tipo en un solo paso de deshacer). */
+    private fun changeKind(a: PageEdits, b: PageEdits): String = when {
+        a.eraseStrokes != b.eraseStrokes && b.eraseStrokes.isEmpty() -> "clearStrokes"
+        a.eraseStrokes != b.eraseStrokes -> "stroke${b.eraseStrokes.size}"
+        a.quad != b.quad || a.manualQuad != b.manualQuad -> "quad"
+        a.adjustments != b.adjustments -> "adjust"
+        a.filter != b.filter -> "filter${b.filter}"
+        a.rotation != b.rotation -> "rotate${System.nanoTime()}"
+        a.photoZones != b.photoZones -> "zones"
+        else -> "other${System.nanoTime()}"
+    }
+
+    /** Deshace el último cambio (cualquiera). */
+    fun undo() = restore(history.undo(edits))
+
+    /** Rehace el último cambio deshecho. */
+    fun redo() = restore(history.redo(edits))
+
+    /** El próximo cambio abre un paso nuevo (al soltar una esquina o un slider). */
+    fun endGesture() = history.breakMerge()
+
+    private fun restore(target: PageEdits?) {
+        target ?: return
+        val before = edits
+        restoring = true
+        try { update(target) } finally { restoring = false }
+        syncHistoryFlags()
+        if (before.quad != target.quad || before.rotation != target.rotation || before.autoDeskew != target.autoDeskew ||
+            before.autoDewarp != target.autoDewarp || before.geoRotation != target.geoRotation
+        ) regenerateThumbs()
+    }
 
     private var source: Bitmap? = null
     private var thumbSource: Bitmap? = null
@@ -167,6 +207,26 @@ internal class EditorSession(
     private var disposed = false
 
     val hasChanges: Boolean get() = edits != savedEdits
+
+    // B23: cambios sin guardar en disco (sobreviven a la muerte del proceso).
+    private val drafts = EditorDraftStore(java.io.File(container.appContext.filesDir, "editor_unsaved"))
+    /** true si al abrir se recuperaron cambios sin guardar de una sesión anterior (la pantalla lo avisa). */
+    var restoredDraft by mutableStateOf(false)
+        private set
+    private var draftSaveJob: Job? = null
+
+    private fun scheduleDraftSave() {
+        if (loading || disposed) return
+        val base = savedEdits
+        val e = edits
+        draftSaveJob?.cancel()
+        draftSaveJob = scope.launch {
+            delay(800)
+            withContext(Dispatchers.IO) {
+                if (e == base) drafts.clear(docId, pageId) else drafts.write(docId, pageId, base, e)
+            }
+        }
+    }
     val sourceWidth: Int get() = source?.width ?: 0
     val sourceHeight: Int get() = source?.height ?: 0
 
@@ -175,8 +235,16 @@ internal class EditorSession(
             try {
                 val p = container.documents.getPage(docId, pageId) ?: throw IOException("Página no encontrada")
                 page = p
-                edits = p.edits
                 savedEdits = p.edits
+                val recovered = withContext(Dispatchers.IO) { drafts.prune(); drafts.take(docId, pageId, p.edits) }
+                if (recovered != null) {
+                    // Deshacer vuelve a lo guardado.
+                    history.record(p.edits, "draft", android.os.SystemClock.uptimeMillis())
+                    history.breakMerge()
+                    syncHistoryFlags()
+                    restoredDraft = true
+                }
+                edits = recovered ?: p.edits
                 // 1) Lo primero que se ve: el procesado guardado (resultado final real), decodificado a la resolución
                 //    de pantalla en ~100-300 ms. Nada de reprocesar al abrir.
                 val processed = withContext(Dispatchers.IO) { container.documents.processedFileIfReady(docId, p) }
@@ -232,7 +300,7 @@ internal class EditorSession(
                 throw c
             } catch (t: Throwable) {
                 Log.e(TAG, "No se pudo abrir la página", t)
-                loadError = t.message ?: "No se pudo abrir la página"
+                loadError = UserError.message(t, "No se pudo abrir la página")
                 loading = false
             }
         }
@@ -246,11 +314,16 @@ internal class EditorSession(
     fun update(newEdits: PageEdits, refresh: Boolean = true) {
         // otro recorte: las imágenes a mano se llevan al recorte nuevo (están en el marco del procesado)
         val old = edits
+        if (!restoring && newEdits != old && !loading) {
+            history.record(old, changeKind(old, newEdits), android.os.SystemClock.uptimeMillis())
+            syncHistoryFlags()
+        }
         edits = if (newEdits.photoZones != null && newEdits.photoZones == old.photoZones && newEdits.quad != old.quad) {
             val p = page
             newEdits.copy(photoZones = PhotoZoneMath.remapQuad(newEdits.photoZones, old, newEdits, p?.width ?: sourceWidth, p?.height ?: sourceHeight))
         } else newEdits
         if (refresh) requestPreview()
+        scheduleDraftSave()
     }
 
     fun requestPreview() {
@@ -349,7 +422,6 @@ internal class EditorSession(
     fun setAutoDeskew(enabled: Boolean): Boolean {
         if (edits.autoDeskew == enabled) return false
         val hadStrokes = edits.eraseStrokes.isNotEmpty()
-        redoStack.clear(); canRedo = false
         update(edits.copy(autoDeskew = enabled, eraseStrokes = emptyList(), geoRotation = null))
         regenerateThumbs()
         return hadStrokes
@@ -362,7 +434,6 @@ internal class EditorSession(
     fun setAutoDewarp(enabled: Boolean): Boolean {
         if (edits.autoDewarp == enabled) return false
         val hadStrokes = edits.eraseStrokes.isNotEmpty()
-        redoStack.clear(); canRedo = false
         update(edits.copy(autoDewarp = enabled, eraseStrokes = emptyList(), geoRotation = null))
         regenerateThumbs()
         return hadStrokes
@@ -376,7 +447,6 @@ internal class EditorSession(
     fun rotate(clockwise: Boolean) {
         val aspect = previewAspect() ?: currentAspect()
         val rot = ((edits.rotation + if (clockwise) 90 else 270) % 360 + 360) % 360
-        redoStack.clear(); canRedo = false
         val before = edits
         update(PageRotation.withRotation(edits, rot, aspect))
         rotateFilterThumbs(before, edits)
@@ -400,26 +470,11 @@ internal class EditorSession(
     }
 
     fun addStroke(stroke: EraseStroke) {
-        redoStack.clear(); canRedo = false
         update(edits.copy(eraseStrokes = edits.eraseStrokes + stroke))
     }
 
-    fun undoStroke() {
-        val list = edits.eraseStrokes
-        if (list.isEmpty()) return
-        redoStack.add(list.last()); canRedo = true
-        update(edits.copy(eraseStrokes = list.dropLast(1)))
-    }
-
-    fun redoStroke() {
-        if (redoStack.isEmpty()) return
-        val s = redoStack.removeAt(redoStack.size - 1)
-        canRedo = redoStack.isNotEmpty()
-        update(edits.copy(eraseStrokes = edits.eraseStrokes + s))
-    }
-
+    /** «Borrar todo» de los trazos: se puede deshacer como cualquier otro cambio. */
     fun clearStrokes() {
-        redoStack.clear(); canRedo = false
         update(edits.copy(eraseStrokes = emptyList()))
     }
 
@@ -540,7 +595,7 @@ internal class EditorSession(
                     val fastOk = e.eraseStrokes.isEmpty() && !e.autoRemoveLines && e != previewEdits
                     if (fastOk) {
                         val fast = withContext(Dispatchers.Default) {
-                            work.withLock { if (src.isRecycled) null else fastPreview(src, e) }
+                            work.withLock { if (src.isRecycled) null else Par.cancellable { fastPreview(src, e) } }
                         }
                         if (fast != null) {
                             preview = fast.asImageBitmap()
@@ -553,7 +608,7 @@ internal class EditorSession(
                     // Paso 2 (refinado): tubería completa a la resolución de vista previa.
                     val working = e.copy(quad = e.quad?.let { scaleQuad(it, workScale) })
                     val bmp = withContext(Dispatchers.Default) {
-                        work.withLock { if (src.isRecycled) null else processor.preview(src, working, side) }
+                        work.withLock { if (src.isRecycled) null else Par.cancellable { processor.preview(src, working, side) } }
                     }
                     if (bmp != null) {
                         bmp.setHasMipMap(true)
@@ -791,6 +846,8 @@ internal class EditorSession(
             withContext(Dispatchers.Default) { work.withLock { processor.clearPreviewCache() } }
             val saved = container.documents.updateEdits(docId, pageId, edits)
             savedEdits = edits
+            draftSaveJob?.cancel()
+            withContext(Dispatchers.IO) { drafts.clear(docId, pageId) }
             page = saved
             withContext(Dispatchers.IO) { container.documents.processedFileIfReady(docId, saved) }?.let { finalFiles[edits] = it }
             return true
@@ -808,6 +865,8 @@ internal class EditorSession(
         if (disposed) return
         disposed = true
         scope.cancel()
+        // Salir del editor (guardando o descartando) es decisión del usuario: el borrador ya no hace falta.
+        drafts.let { d -> CoroutineScope(Dispatchers.IO).launch { d.clear(docId, pageId) } }
         // Borradores del render final que no se guardaron (los del procesado actual se conservan).
         if (finalFiles.size > 1 || draftEdits != null) {
             val repo = container.documents

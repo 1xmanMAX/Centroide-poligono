@@ -148,8 +148,32 @@ class DocumentDetector(private val tier: DeviceTier) {
      * previa en vivo. Sin [neural] (o si devuelve null) el resultado es idéntico al clásico.
      */
     fun detect(bitmap: Bitmap, useNeural: Boolean = false): DetectionResult? {
+        if (bitmap.width < 32 || bitmap.height < 32) return null
+        return try {
+            detectOnce(bitmap, useNeural, refine = true)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            // B44: antes el fallo se tragaba en silencio («no se encontró el documento»). Se registra y, si fue falta de
+            // memoria (recorte a resolución completa para el refinamiento sub-píxel), se reintenta sin refinar.
+            logWarn("Detección fallida (${bitmap.width}x${bitmap.height})", t)
+            if (!Cv.isOutOfMemory(t)) return null
+            System.gc()
+            try {
+                detectOnce(bitmap, useNeural = false, refine = false)
+            } catch (t2: Throwable) {
+                if (t2 is kotlinx.coroutines.CancellationException) throw t2
+                logWarn("Reintento de detección fallido", t2)
+                null
+            }
+        }
+    }
+
+    private fun logWarn(msg: String, t: Throwable) {
+        try { android.util.Log.w("DocumentDetector", msg, t) } catch (_: Throwable) { }
+    }
+
+    private fun detectOnce(bitmap: Bitmap, useNeural: Boolean, refine: Boolean): DetectionResult? {
         val w = bitmap.width; val h = bitmap.height
-        if (w < 32 || h < 32) return null
         val bag = MatBag()
         try {
             // Reducción SIN aliasing (mitades + INTER_AREA): createScaledBitmap x8 convertía el texto en
@@ -157,6 +181,7 @@ class DocumentDetector(private val tier: DeviceTier) {
             val rgba = bag.add(Cv.toRgbaScaled(bitmap, detectSide).first)
             val rgb = bag.mat(); Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
             val nn = if (useNeural) neural?.let { n -> { n.corners(NeuralCorners.Pixels.of(bitmap)) } } else null
+            if (!refine) return detectScaled(rgb, w, h, neural = nn, grayCrop = null)
             return detectScaled(rgb, w, h, neural = nn) { x0, y0, rw, rh ->
                 var crop: Bitmap? = null
                 try {
@@ -168,8 +193,6 @@ class DocumentDetector(private val tier: DeviceTier) {
                     if (crop != null && crop !== bitmap) crop.recycle()
                 }
             }
-        } catch (t: Throwable) {
-            return null
         } finally {
             bag.close()
         }

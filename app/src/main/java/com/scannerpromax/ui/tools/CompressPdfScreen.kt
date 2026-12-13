@@ -1,5 +1,13 @@
 package com.scannerpromax.ui.tools
 
+import com.scannerpromax.ui.review.UserError
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -158,11 +166,22 @@ fun CompressPdfScreen(container: AppContainer, initialUri: Uri?, onBack: () -> U
     var saving by remember { mutableStateOf(false) }
 
     // Un PDF nuevo recibido desde otra app reemplaza al actual.
+    // B39: el permiso de un PDF compartido es temporal (se pierde si Android mata el proceso y rememberSaveable
+    // restaura el Uri): se copia a la caché de la app y se trabaja con la copia.
+    var receivedFrom by rememberSaveable { mutableStateOf<Uri?>(null) }
     LaunchedEffect(initialUri) {
-        if (initialUri != null && initialUri != uri) {
+        if (initialUri != null && initialUri != receivedFrom && initialUri != uri) {
             job?.cancel()
-            uri = initialUri
+            receivedFrom = initialUri
+            uri = withContext(Dispatchers.IO) { copyReceivedPdf(context, initialUri) } ?: initialUri
         }
+    }
+    // B39: comprimir un PDF grande tarda: la pantalla no se apaga mientras dura.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val compressing = job != null
+    androidx.compose.runtime.DisposableEffect(compressing) {
+        if (compressing) view.keepScreenOn = true
+        onDispose { if (compressing) view.keepScreenOn = false }
     }
 
     // Al cambiar de archivo: leer nombre, tamaño y nº de páginas; reiniciar el resultado.
@@ -225,7 +244,7 @@ fun CompressPdfScreen(container: AppContainer, initialUri: Uri?, onBack: () -> U
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                error = t.message ?: "No se pudo comprimir el PDF."
+                error = UserError.message(t, "No se pudo comprimir el PDF.")
             } finally {
                 progress = null
                 job = null
@@ -244,7 +263,7 @@ fun CompressPdfScreen(container: AppContainer, initialUri: Uri?, onBack: () -> U
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                snackbar.showSnackbar(t.message ?: "No se pudo guardar")
+                snackbar.showSnackbar(UserError.message(t, "No se pudo guardar"))
             } finally {
                 saving = false
             }
@@ -333,7 +352,8 @@ internal fun CompressContent(
     val ui = MaterialTheme.ui
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(ui.groupedBackground)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        // B1/B3: insets laterales y columna centrada con ancho máximo en tablets / horizontal.
+        Column(Modifier.align(Alignment.TopCenter).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).widthIn(max = 640.dp).fillMaxWidth().statusBarsPadding()) {
             LargeTitleHeader(
                 title = "Comprimir PDF",
                 backLabel = "Documentos",
@@ -342,7 +362,7 @@ internal fun CompressContent(
             ) {
                 if (hasFile) {
                     Box {
-                        IconCircleButton(AppIcons.More, "Más opciones", { menu = true }, size = 36.dp, iconSize = 18.dp)
+                        IconCircleButton(AppIcons.More, "Más opciones", { menu = true }, Modifier.minimumInteractiveComponentSize(), size = 36.dp, iconSize = 18.dp)
                         MoreMenu(
                             expanded = menu,
                             onDismissRequest = { menu = false },
@@ -747,6 +767,20 @@ private fun ErrorCard(message: String) {
 private const val MB = 1024.0 * 1024.0
 
 /** Lee nombre, tamaño y nº de páginas del PDF (en IO). Devuelve null si no se puede abrir. */
+/** B39: copia un PDF recibido de otra app a la caché (nombre original). null si no se pudo (se usa el Uri tal cual). */
+private fun copyReceivedPdf(context: Context, uri: Uri): Uri? {
+    if (uri.scheme != "content") return null
+    return try {
+        val name = readPdfInfo(context, uri)?.name ?: "documento.pdf"
+        val dir = File(context.cacheDir, "compress_in").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val out = File(dir, safeFileName(name.removeSuffix(".pdf").removeSuffix(".PDF")) + ".pdf")
+        val ok = context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) }; true } ?: false
+        if (ok && out.length() > 0) Uri.fromFile(out) else null
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 private fun readPdfInfo(context: Context, uri: Uri): PdfInfo? {
     val resolver = context.contentResolver
     var name: String? = null

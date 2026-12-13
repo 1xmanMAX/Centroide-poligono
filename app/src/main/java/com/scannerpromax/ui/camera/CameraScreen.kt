@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.camera
 
+import com.scannerpromax.ui.review.UserError
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -120,6 +121,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -351,6 +353,13 @@ private fun CameraContent(
     }
 
     var mode by rememberSaveable { mutableStateOf(initialMode) }
+    // B6: en teléfonos la cámara queda fija en vertical; solo giran los iconos y la foto sale con la orientación del móvil
+    // (en DNI no: el marco guía es vertical y la cara se endereza sola con [CardOrientation]).
+    val deviceRotation = rememberCameraDeviceRotation()
+    LaunchedEffect(deviceRotation, mode) {
+        engine.captureRotation = if (mode == ScanMode.ID_CARD || deviceRotation == 0) null
+        else com.scannerpromax.geo.CropMath.surfaceRotation(deviceRotation)
+    }
     var flash by rememberSaveable { mutableStateOf(FlashSetting.OFF) }
     var currentDocId by rememberSaveable { mutableStateOf(docId) }
     // Páginas que ya tenía el documento al abrir la cámara (para volver a escanear una página)
@@ -473,7 +482,7 @@ private fun CameraContent(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                toast("No se pudo procesar: ${t.message ?: "error desconocido"}")
+                toast(UserError.message(t, "No se pudo procesar la foto"))
             } finally {
                 pendingJobs--
             }
@@ -531,8 +540,13 @@ private fun CameraContent(
         val lensOn = settings.lensCorrection
         suspend fun shotFile(): File =
             LensStep.apply(processor.mergeBurst(shots, removeGlare = true), lens, m, lensOn, container.deviceTier)
+        // B10: el diario apunta las fotos antes de mejorarlas (si Android mata la app, se recuperan al volver).
+        suspend fun journaled(block: suspend () -> Unit) {
+            val entry = CaptureJournal.add(container, m, currentDocId, shots)
+            try { block() } finally { CaptureJournal.remove(container, entry) }
+        }
         when (m) {
-            ScanMode.BOOK -> launchJob { processor.addBook(ensureDoc(m), shotFile(), extraEdits(m)) }
+            ScanMode.BOOK -> launchJob { journaled { processor.addBook(ensureDoc(m), shotFile(), extraEdits(m)) } }
             // DNI: se detecta la tarjeta (por su color) y se muestra al momento con sus esquinas para confirmar o
             // corregir el recorte; la hoja se compone al aceptar el reverso (o «Solo anverso").
             ScanMode.ID_CARD -> {
@@ -559,7 +573,7 @@ private fun CameraContent(
                     }
                 }
             }
-            else -> launchJob { processor.addStandard(ensureDoc(m), shotFile(), m) }
+            else -> launchJob { journaled { processor.addStandard(ensureDoc(m), shotFile(), m) } }
         }
     }
 
@@ -655,6 +669,23 @@ private fun CameraContent(
         finishing = true
         if (idFront != null) skipBack()
         workScope.launch {
+            // B8: con capturas aún mejorándose se abre la revisión YA (hojas «Procesando…»). Se sigue esperando al volver
+            // a escanear una página (hay que sustituirla) y en la Bóveda (no puede cifrarse un documento a medias).
+            val running = jobs.filter { it.isActive }
+            val earlyId = if (running.isNotEmpty() && replacePageId == null) runCatching { ensureDoc(mode) }.getOrNull() else null
+            if (earlyId != null && !container.documents.isVaultPending(earlyId)) {
+                PendingCaptures.track(earlyId, running) {
+                    // Si fallaron todas y el documento se creó aquí, no queda un documento vacío.
+                    if (createdHere) captureScope.launch {
+                        if (container.documents.get(earlyId)?.pages?.isEmpty() == true) runCatching { container.documents.delete(earlyId) }
+                    }
+                }
+                lifecycleOwner.lifecycle.withStarted {
+                    finishing = false
+                    target(earlyId)
+                }
+                return@launch
+            }
             jobs.toList().joinAll()
             val id = currentDocId
             // Volver a escanear: las páginas nuevas ocupan el lugar de la sustituida, que se borra
@@ -715,6 +746,8 @@ private fun CameraContent(
                 uris.chunked(2).forEach { pair ->
                     launchJob { processor.importIdCard(ensureDoc(m), pair, filter, extraEdits(m)) }
                 }
+                // B12: explicar cómo se emparejan (el orden de selección decide anverso/reverso).
+                toast(idCardGalleryNotice(uris.size))
             }
             else -> launchJob { container.documents.addPagesFromUris(ensureDoc(m), uris, mode = m) }
         }
@@ -768,6 +801,14 @@ private fun CameraContent(
         }
     }
 
+    // Capturas que quedaron a medias si Android cerró la app (una vez por proceso).
+    LaunchedEffect(Unit) {
+        captureScope.launch {
+            val n = runCatching { CaptureJournal.recover(container) }.getOrDefault(0)
+            if (n > 0) toast(if (n == 1) "Se recuperó 1 captura que quedó a medias" else "Se recuperaron $n capturas que quedaron a medias")
+        }
+    }
+
     BackHandler { requestClose() }
 
     // Una sola captura: en cuanto hay una foto (y no falta el reverso del DNI) se termina y se pasa a la revisión.
@@ -780,10 +821,10 @@ private fun CameraContent(
     val modeState by rememberUpdatedState(mode)
     val busy by rememberUpdatedState(capturing || finishing || !ready || reviewing)
     val blurryState by rememberUpdatedState(quality.blurry)
-    val framesNeeded = if (container.deviceTier.isLowRam || container.deviceTier.cores <= 4) 8 else 14
+    // Autocaptura por TIEMPO estable (~0,75 s), igual en gama baja y alta (ver [AutoCaptureGate]).
+    val gate = remember { AutoCaptureGate() }
     LaunchedEffect(engine) {
         var prev: LiveDetection? = null
-        var stable = 0
         var cooldownUntil = 0L
         engine.detection.collect { det ->
             smoothed.submit(det, System.currentTimeMillis())
@@ -793,13 +834,11 @@ private fun CameraContent(
             val eligible = det != null && autoCapture && modeState != ScanMode.PHOTO && !busy &&
                 now >= cooldownUntil && det.confidence >= 0.55f && normalizedArea(det) >= 0.12f &&
                 (det.neuralAgree != false || det.confidence >= com.scannerpromax.imaging.LiveNeuralTracker.CLASSIC_SURE)
-            stable = if (!eligible) 0 else if (prev != null && maxCornerShift(prev!!, det!!) < 0.022f) stable + 1 else 1
+            val shift = if (det != null && prev != null) maxCornerShift(prev!!, det) else null
             prev = det
-            // Con imagen borrosa no se completa la cuenta: se espera a que el usuario sujete firme.
-            if (blurryState && stable >= framesNeeded - 1) stable = framesNeeded - 1
-            stableProgress = (stable.toFloat() / framesNeeded).coerceIn(0f, 1f)
-            if (stable >= framesNeeded) {
-                stable = 0
+            val fire = gate.submit(eligible, shift, det?.let { normalizedArea(it) } ?: 0f, blurryState, now)
+            stableProgress = gate.progress
+            if (fire) {
                 stableProgress = 0f
                 cooldownUntil = now + 2_500L
                 captureNow(auto = true)
@@ -872,6 +911,7 @@ private fun CameraContent(
         ),
     )
 
+    CompositionLocalProvider(LocalCameraIconRotation provides CameraOrientation.iconRotation(deviceRotation)) {
     CameraScaffold(
         topBar = {
             CameraTopBar(
@@ -1024,6 +1064,7 @@ private fun CameraContent(
             )
         },
     )
+    }
 
     if (showDiscard) {
         IosAlert(
@@ -1107,4 +1148,12 @@ private suspend fun replaceWithNew(container: AppContainer, docId: String, oldPa
     val order = doc.pages.map { it.id }.filter { it !in added }.flatMap { if (it == oldPageId) added + it else listOf(it) }
     container.documents.reorderPages(docId, order)
     container.documents.deletePage(docId, oldPageId)
+}
+
+/** B12: aviso al importar DNI desde la galería: cómo se emparejan las imágenes (en orden de selección). */
+internal fun idCardGalleryNotice(count: Int): String = when {
+    count <= 1 -> "Se añade solo una cara. Elige dos imágenes (anverso y reverso) para unirlas en una hoja."
+    count == 2 -> "La 1.ª imagen se usa como anverso y la 2.ª como reverso."
+    count % 2 == 0 -> "Se forman ${count / 2} tarjetas: cada par de imágenes, en el orden elegido, es anverso + reverso."
+    else -> "Se forman ${count / 2} tarjetas en el orden elegido; la última imagen queda sola."
 }

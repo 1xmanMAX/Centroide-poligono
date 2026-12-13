@@ -2,6 +2,7 @@ package com.scannerpromax.imaging
 
 import android.os.Process
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -57,7 +58,10 @@ object HeavyWork {
     suspend fun <T> run(block: suspend () -> T): T {
         active.incrementAndGet()
         try {
-            return withContext(dispatcher) { gate.withPermit { block() } }
+            return withContext(dispatcher) {
+                // B40: los bucles de [Par] del bloque se abandonan si quien lo pidió se cancela.
+                gate.withPermit { withContext(Par.tokenElement(coroutineContext[Job])) { block() } }
+            }
         } finally {
             active.decrementAndGet()
         }

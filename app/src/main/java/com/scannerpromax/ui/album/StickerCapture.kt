@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.album
 
+import com.scannerpromax.ui.review.UserError
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -415,7 +416,7 @@ internal fun StickerCropPanel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                toast(t.message ?: "No se pudo pegar el cromo")
+                toast(UserError.message(t, "No se pudo pegar el cromo"))
             } finally {
                 saving = false
             }

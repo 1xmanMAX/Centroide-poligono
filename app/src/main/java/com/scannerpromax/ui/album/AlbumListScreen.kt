@@ -1,5 +1,7 @@
 package com.scannerpromax.ui.album
 
+import com.scannerpromax.ui.review.UserError
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -99,7 +101,7 @@ internal fun AlbumListScreen(container: AppContainer, onBack: () -> Unit, onOpen
                 throw e
             } catch (t: Throwable) {
                 id?.let { container.albums.delete(it) }
-                Toast.makeText(context, "No se pudo crear el álbum: ${t.message ?: "error"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, UserError.message(t, "No se pudo crear el álbum"), Toast.LENGTH_LONG).show()
             } finally {
                 busy = false
             }
@@ -204,7 +206,7 @@ private fun AlbumRow(container: AppContainer, a: Album, onClick: () -> Unit, onR
             )
         }
         Box {
-            IconCircleButton(AppIcons.More, "Más opciones", onClick = { menu = true }, size = 34.dp, elevation = 0.dp)
+            IconCircleButton(AppIcons.More, "Más opciones", onClick = { menu = true }, modifier = Modifier.minimumInteractiveComponentSize(), size = 34.dp, elevation = 0.dp)
             MoreMenu(
                 expanded = menu,
                 onDismissRequest = { menu = false },

@@ -23,6 +23,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -152,9 +158,9 @@ internal fun CardSideResult(
         busy = true
         try {
             val b = processor.previewCardSide(preview, quadPx, side, common)
-            val old = shown
+            // Sin recycle() del anterior: el cuadro en curso aún puede dibujarlo («trying to use a recycled bitmap»);
+            // es una vista pequeña y la libera el recolector.
             shown = b to b.asImageBitmap()
-            old?.first?.recycle()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -162,7 +168,7 @@ internal fun CardSideResult(
             busy = false
         }
     }
-    DisposableEffect(Unit) { onDispose { shown?.first?.recycle(); shown = null } }
+    DisposableEffect(Unit) { onDispose { shown = null } }
     Box(modifier, contentAlignment = Alignment.Center) {
         val s = shown
         if (s != null) {
@@ -400,90 +406,123 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
     BackHandler(enabled = !saving && replacing == null) { requestExit() }
     ForcedDarkTheme {
         Box(Modifier.fillMaxSize().background(EditorBackground)) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Text(
-                    "Editar DNI",
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 17.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                )
-                SegmentedControl(
-                    options = if (slots[1] != null) listOf("Hoja", "Anverso", "Reverso") else listOf("Hoja", "Anverso"),
-                    selectedIndex = tab.coerceAtMost(if (slots[1] != null) 2 else 1),
-                    onSelect = { tab = it },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Spacer(Modifier.height(8.dp))
+            // B26: en horizontal (o pantalla ancha), la hoja o el recorte a la izquierda y los controles a la derecha.
+            BoxWithConstraints(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
+                val wide = EditorLayout.isWide(maxWidth.value, maxHeight.value)
+                val sideW = EditorLayout.sidePanelWidth(maxWidth.value).dp
                 val slot = if (sideIndex >= 0) slots.getOrNull(sideIndex) else null
-                if (tab == 0) {
-                    // ---------------------------------------------------------------- la hoja: tocar una cara la abre
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                        SheetPreview(processor, slots, common, size, onTap = { i -> tab = i + 1 })
-                    }
-                    Text(
-                        "Toca una cara para editarla por separado",
-                        color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CardToolButton("Editar anverso", onClick = { tab = 1 })
-                        if (slots[1] != null) {
-                            CardToolButton("Editar reverso", onClick = { tab = 2 })
-                            CardToolButton("⇅ Intercambiar", onClick = { slots = listOf(slots[1], slots[0]) })
-                            CardToolButton("Quitar reverso", onClick = { slots = listOf(slots[0], null) })
-                        } else {
-                            CardToolButton("Añadir reverso", onClick = { askReplace = 1 }, loading = detecting)
+                val mainView: @Composable (Modifier) -> Unit = { m ->
+                    if (tab == 0) {
+                        // la hoja: tocar una cara la abre
+                        Box(m.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                            SheetPreview(processor, slots, common, size, onTap = { i -> tab = i + 1 })
+                        }
+                    } else if (slot != null) {
+                        Box(m.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                            CropTool(
+                                image = slot.image,
+                                quad = CaptureProcessor.denormalize(slot.side.quad, slot.image.width, slot.image.height),
+                                onQuadChange = { q ->
+                                    setSide(sideIndex, slot.side.copy(quad = CaptureProcessor.normalize(q, slot.image.width, slot.image.height), manual = true))
+                                },
+                                primary = MaterialTheme.ui.accent,
+                                secondary = MaterialTheme.ui.accent,
+                                error = MaterialTheme.ui.red,
+                            )
+                        }
+                    } else {
+                        Box(m, contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), strokeWidth = 3.dp)
                         }
                     }
-                } else if (slot != null) {
-                    // ---------------------------------------------------------------- una cara sola
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                        CropTool(
-                            image = slot.image,
-                            quad = CaptureProcessor.denormalize(slot.side.quad, slot.image.width, slot.image.height),
-                            onQuadChange = { q ->
-                                setSide(sideIndex, slot.side.copy(quad = CaptureProcessor.normalize(q, slot.image.width, slot.image.height), manual = true))
-                            },
-                            primary = MaterialTheme.ui.accent,
-                            secondary = MaterialTheme.ui.accent,
-                            error = MaterialTheme.ui.red,
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CardSideResult(
-                            processor, slot.preview,
-                            CaptureProcessor.denormalize(slot.side.quad, slot.preview.width, slot.preview.height),
-                            slot.side, common,
-                            Modifier.height(84.dp).width(134.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            (if (sideIndex == 0) "Anverso" else "Reverso") + " · así quedará en la hoja",
-                            color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp,
-                        )
-                    }
-                    CardSideTools(
-                        slot.side, common, onSide = { setSide(sideIndex, it) },
-                        extra = {
-                            CardToolButton("Auto", onClick = { autoDetect(sideIndex) }, loading = detecting, enabled = !saving)
-                            CardToolButton("Reemplazar", onClick = { askReplace = sideIndex }, enabled = !saving && !detecting)
-                        },
+                }
+                val header: @Composable () -> Unit = {
+                    Text(
+                        "Editar DNI",
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 17.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     )
-                } else {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), strokeWidth = 3.dp)
+                    SegmentedControl(
+                        options = if (slots[1] != null) listOf("Hoja", "Anverso", "Reverso") else listOf("Hoja", "Anverso"),
+                        selectedIndex = tab.coerceAtMost(if (slots[1] != null) 2 else 1),
+                        onSelect = { tab = it },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                val tools: @Composable () -> Unit = {
+                    if (tab == 0) {
+                        Text(
+                            "Toca una cara para editarla por separado",
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CardToolButton("Editar anverso", onClick = { tab = 1 })
+                            if (slots[1] != null) {
+                                CardToolButton("Editar reverso", onClick = { tab = 2 })
+                                CardToolButton("Intercambiar caras", onClick = { slots = listOf(slots[1], slots[0]) })
+                                CardToolButton("Quitar reverso", onClick = { slots = listOf(slots[0], null) })
+                            } else {
+                                CardToolButton("Añadir reverso", onClick = { askReplace = 1 }, loading = detecting)
+                            }
+                        }
+                    } else if (slot != null) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CardSideResult(
+                                processor, slot.preview,
+                                CaptureProcessor.denormalize(slot.side.quad, slot.preview.width, slot.preview.height),
+                                slot.side, common,
+                                Modifier.height(84.dp).width(134.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                (if (sideIndex == 0) "Anverso" else "Reverso") + " · así quedará en la hoja",
+                                color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp,
+                            )
+                        }
+                        CardSideTools(
+                            slot.side, common, onSide = { setSide(sideIndex, it) },
+                            extra = {
+                                CardToolButton("Auto", onClick = { autoDetect(sideIndex) }, loading = detecting, enabled = !saving)
+                                CardToolButton("Reemplazar", onClick = { askReplace = sideIndex }, enabled = !saving && !detecting)
+                            },
+                        )
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    PrimaryCapsuleButton("Cancelar", onClick = { requestExit() }, tonal = true, modifier = Modifier.weight(1f))
-                    PrimaryCapsuleButton("Listo", onClick = { save() }, loading = saving, enabled = original != null && !detecting, modifier = Modifier.weight(1f))
+                val buttons: @Composable () -> Unit = {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PrimaryCapsuleButton("Cancelar", onClick = { requestExit() }, tonal = true, modifier = Modifier.weight(1f))
+                        PrimaryCapsuleButton("Listo", onClick = { save() }, loading = saving, enabled = original != null && !detecting, modifier = Modifier.weight(1f))
+                    }
+                }
+                if (wide) {
+                    Row(Modifier.fillMaxSize()) {
+                        mainView(Modifier.weight(1f).fillMaxHeight())
+                        Column(Modifier.width(sideW).fillMaxHeight()) {
+                            header()
+                            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) { tools() }
+                            buttons()
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        header()
+                        mainView(Modifier.weight(1f).fillMaxWidth())
+                        tools()
+                        buttons()
+                    }
                 }
             }
             replacing?.let { i ->
@@ -504,7 +543,12 @@ internal fun IdCardCropScreen(container: AppContainer, docId: String, pageId: St
                     AlertAction("Hacer una foto", bold = true) { replacing = i },
                     AlertAction("Elegir de la galería") {
                         galleryTarget = i
-                        gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        try {
+                            gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            galleryTarget = null
+                            toast("No hay una galería disponible")
+                        }
                     },
                     AlertAction("Cancelar") { },
                 ),

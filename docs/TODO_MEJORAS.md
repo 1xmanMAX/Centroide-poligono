@@ -47,31 +47,31 @@ P2
 
 ## B. Escáner, revisión, editor, DNI, álbum, exportar, PDF, algoritmos (`libre-mejora-escaner`)
 P0
-- [ ] B5 Modo DNI en horizontal: el marco guía desborda la pantalla y el recorte sale mal.
-- [ ] B13 «Filtro para todas las páginas» se aplica a una selección antigua.
-- [ ] B19 Editor en horizontal: vista previa diminuta → disposición en dos paneles (también tablets).
-- [ ] B28 Álbum: guardar en Descargas/Galería falla en Android 7–9 (falta permiso).
+- [x] B5 Modo DNI en horizontal: el marco guía desborda la pantalla y el recorte sale mal.
+- [x] B13 «Filtro para todas las páginas» se aplica a una selección antigua.
+- [x] B19 Editor en horizontal: vista previa diminuta → disposición en dos paneles (también tablets).
+- [x] B28 Álbum: guardar en Descargas/Galería falla en Android 7–9 (falta permiso).
 P1
-- [ ] B1 Insets laterales en todas las pantallas del flujo; B2 botones redondos con área táctil de 48 dp; B3 anchos máximos en tablets y degradado menor en horizontal.
-- [ ] B6 Cámara de escaneo: en teléfono, bloquear en vertical y girar solo iconos; rail lateral en tablets.
-- [ ] B8 «Listo» no bloquea con «Preparando documento…»: ir a Revisión con páginas «Procesando…».
-- [ ] B9 Autocaptura por tiempo estable (no por número de cuadros) → igual en gama baja y alta.
-- [ ] B10 Recuperar capturas si Android mata la app justo después de disparar.
-- [ ] B14 Visor de páginas con Girar y Eliminar (con Deshacer).
-- [ ] B15 Compartir PDF en un toque desde el documento.
-- [ ] B20 Deshacer/Rehacer general en el editor; B21 «Borrar todo» de trazos con Deshacer.
-- [ ] B25 DNI: posible cierre por bitmap reciclado; B26 «Editar DNI» en horizontal.
-- [ ] B29 Editor de álbum en horizontal/tablet; B30 menos acciones visibles (4 + «Más»); B31 caché de recortes limitada por memoria.
-- [ ] B35 La exportación sigue aunque se salga de la pantalla (trabajo en segundo plano con notificación y Cancelar).
-- [ ] B40 Procesado cancelable a mitad (slider más fluido en gama baja).
+- [x] B1 Insets laterales en todas las pantallas del flujo; B2 botones redondos con área táctil de 48 dp; B3 anchos máximos en tablets y degradado menor en horizontal. *(Hecho en Revisión/Exportar/Comprimir/álbum/cámara; el degradado de FloatingBar y el área táctil global de IconCircleButton están en ui/components → agente A.)*
+- [x] B6 Cámara de escaneo: en teléfono, bloquear en vertical y girar solo iconos; rail lateral en tablets.
+- [x] B8 «Listo» no bloquea con «Preparando documento…»: ir a Revisión con páginas «Procesando…».
+- [x] B9 Autocaptura por tiempo estable (no por número de cuadros) → igual en gama baja y alta.
+- [x] B10 Recuperar capturas si Android mata la app justo después de disparar.
+- [x] B14 Visor de páginas con Girar y Eliminar (con Deshacer).
+- [x] B15 Compartir PDF en un toque desde el documento.
+- [x] B20 Deshacer/Rehacer general en el editor; B21 «Borrar todo» de trazos con Deshacer.
+- [x] B25 DNI: posible cierre por bitmap reciclado; B26 «Editar DNI» en horizontal.
+- [x] B29 Editor de álbum en horizontal/tablet; B30 menos acciones visibles (4 + «Más»); B31 caché de recortes limitada por memoria.
+- [x] B35 La exportación sigue aunque se salga de la pantalla (trabajo en segundo plano con notificación y Cancelar).
+- [x] B40 Procesado cancelable a mitad (slider más fluido en gama baja).
 P2
-- [ ] B4 Textos unificados («Girar»), errores en español; B11 objetivos táctiles en cámara; B12 aviso al emparejar DNI desde galería.
-- [ ] B16 Miniaturas con estado de carga/error; B17 tareas masivas no se cortan a medias; B18 OCR del visor bajo demanda en gama baja.
-- [ ] B22 Doble toque en «Listo» del editor; B23 borrador del editor si muere el proceso; B24 «Ver original» accesible.
-- [ ] B27 Galería del DNI protegida; B32 etiquetas/iconos del álbum; B33 copiar sin recomprimir; B34 fondo sin parpadeo.
-- [ ] B36 Estimación de tamaño de exportación más fiable; B37 recordar formato de exportación; B38 tarjeta de éxito obsoleta.
-- [ ] B39 Comprimir PDF: pantalla encendida, copia del PDF recibido.
-- [ ] B41 Prioridad de hilos según interacción; B42 política de rendimiento según memoria y temperatura; B43 corrección de lente también en fotos de >20 MP; B44 la detección registra errores de memoria y reintenta.
+- [x] B4 Textos unificados («Girar»), errores en español; B11 objetivos táctiles en cámara; B12 aviso al emparejar DNI desde galería.
+- [x] B16 Miniaturas con estado de carga/error; B17 tareas masivas no se cortan a medias; B18 OCR del visor bajo demanda en gama baja.
+- [x] B22 Doble toque en «Listo» del editor; B23 borrador del editor si muere el proceso; B24 «Ver original» accesible.
+- [x] B27 Galería del DNI protegida; B32 etiquetas/iconos del álbum; B33 copiar sin recomprimir; B34 fondo sin parpadeo.
+- [x] B36 Estimación de tamaño de exportación más fiable; B37 recordar formato de exportación; B38 tarjeta de éxito obsoleta.
+- [x] B39 Comprimir PDF: pantalla encendida, copia del PDF recibido.
+- [x] B41 Prioridad de hilos según interacción; B42 política de rendimiento según memoria y temperatura; B43 corrección de lente también en fotos de >20 MP; B44 la detección registra errores de memoria y reintenta. *(B41 NO hecho: requiere señales de interacción desde la UI compartida; ver PROGRESO.)*
 
 ## C. Foto GPS (`libre-mejora-geo`)
 P0

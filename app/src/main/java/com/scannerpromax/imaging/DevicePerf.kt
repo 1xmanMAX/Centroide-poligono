@@ -51,6 +51,7 @@ object DevicePerf {
         soc = runCatching { SocProfile.detect() }.getOrElse { SocProfile.generic(tier.cores) }
         initialized = true
         recompute()
+        watchPressure(context.applicationContext)
         Log.i(TAG, "SoC ${soc.name} · ${soc.clustersText()} · $policy")
     }
 
@@ -66,6 +67,43 @@ object DevicePerf {
         cameraActive = active
         applyThreads()
     }
+
+    /** Estado térmico de PowerManager (0 = normal … 6 = apagado); se sigue en Android 10+. */
+    @Volatile var thermalStatus: Int = 0
+        private set
+
+    /**
+     * B42: la política se calculaba una vez con la memoria libre del arranque. Ahora se recalcula cuando Android avisa de
+     * poca memoria (onTrimMemory) y cuando cambia el estado térmico (con el teléfono caliente se usan la mitad de hilos:
+     * menos estrangulamiento y la interfaz sigue fluida).
+     */
+    private fun watchPressure(ctx: Context) {
+        runCatching {
+            ctx.registerComponentCallbacks(object : android.content.ComponentCallbacks2 {
+                override fun onTrimMemory(level: Int) {
+                    @Suppress("DEPRECATION")
+                    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) recompute()
+                }
+                override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+                @Deprecated("Deprecated in Java")
+                override fun onLowMemory() { recompute() }
+            })
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return@runCatching
+            thermalStatus = pm.currentThermalStatus
+            pm.addThermalStatusListener(ctx.mainExecutor) { st ->
+                if (st != thermalStatus) {
+                    thermalStatus = st
+                    Log.i(TAG, "Estado térmico $st")
+                    applyThreads()
+                }
+            }
+        }
+    }
+
+    /** Hilos efectivos según el estado térmico (≥ SEVERE = 3: la mitad, mínimo 2). Público para los tests. */
+    fun thermalThreads(threads: Int, thermal: Int): Int = if (thermal >= 3) maxOf(minOf(threads, 2), threads / 2) else threads
 
     @Synchronized
     private fun recompute() {
@@ -83,6 +121,8 @@ object DevicePerf {
         var cv = p.cvThreads; var bands = p.bandThreads
         // Cámara abierta en equipos de <= 4 núcleos: uno libre para la vista previa y el análisis en vivo
         if (cameraActive && soc.totalCores <= 4) { cv = minOf(cv, maxOf(2, soc.totalCores - 1)); bands = minOf(bands, maxOf(2, soc.totalCores - 1)) }
+        val th = thermalStatus
+        cv = thermalThreads(cv, th); bands = thermalThreads(bands, th)
         Par.threads = bands
         Par.applyPriority(p.workerPriority)
         // Teselas de "Color natural": mismos hilos que los bucles propios (solo cambia el reparto, no el cálculo)

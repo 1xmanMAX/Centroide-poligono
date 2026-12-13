@@ -1,5 +1,6 @@
 package com.scannerpromax.ui.camera
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -24,6 +25,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -121,6 +127,8 @@ internal val CameraYellow = Color(0xFFFFD60A)
 private val Glass = Color.White.copy(alpha = 0.14f)
 private val CameraTopBarHeight = 60.dp
 private val CameraControlsHeight = 206.dp
+/** Ancho del rail de controles en tablets apaisadas. */
+private val CameraRailMinWidth = 320.dp
 
 /** Orden de los modos en el selector de texto (y al deslizar sobre la vista previa). */
 internal val CameraModeOrder = listOf(
@@ -159,8 +167,32 @@ internal fun CameraScaffold(
         val stacked = availableH >= maxWidth * 0.95f
         val previewH: Dp = if (stacked) min(maxWidth * 4f / 3f, availableH) else maxHeight
         val previewW: Dp = if (stacked) min(maxWidth, previewH * 3f / 4f) else maxWidth
+        // Tablet en horizontal: vista previa 4:3 a la izquierda y controles en un rail a la derecha (sin taparla).
+        val railPreviewH = maxHeight - topInset - bottomInset - CameraTopBarHeight
+        val railPreviewW = railPreviewH * 4f / 3f
+        val sideRail = !stacked && maxWidth > maxHeight && maxWidth - railPreviewW >= CameraRailMinWidth
+        val railBoxW = min(railPreviewW, maxWidth - CameraRailMinWidth)
 
-        if (stacked) {
+        if (sideRail) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                Spacer(Modifier.height(topInset))
+                Box(Modifier.fillMaxWidth().height(CameraTopBarHeight), contentAlignment = Alignment.Center) { topBar() }
+                Row(Modifier.fillMaxWidth().weight(1f).padding(bottom = bottomInset)) {
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(railBoxW).fillMaxHeight().clip(RoundedCornerShape(4.dp))) {
+                            preview()
+                            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp, start = 12.dp, end = 12.dp)) { hintArea() }
+                        }
+                    }
+                    Column(
+                        Modifier.width(CameraRailMinWidth).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        content = controls,
+                    )
+                }
+            }
+        } else if (stacked) {
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(topInset))
                 Box(Modifier.fillMaxWidth().height(CameraTopBarHeight), contentAlignment = Alignment.Center) { topBar() }
@@ -219,7 +251,7 @@ internal fun CameraGlassButton(
         icon = icon,
         contentDescription = contentDescription,
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.minimumInteractiveComponentSize().cameraUpright(),
         size = 40.dp,
         iconSize = iconSize,
         containerColor = if (highlighted) CameraYellow else Glass,
@@ -324,6 +356,7 @@ internal fun ZoomPills(ratio: Float, min: Float, max: Float, onSelect: (Float) -
             Box(
                 Modifier
                     .size(if (nearest) 36.dp else 32.dp)
+                    .cameraUpright()
                     .clip(CircleShape)
                     .background(Glass)
                     .clickable(role = Role.Button, onClickLabel = "Zoom ${zoomLabel(p)}") { onSelect(p) },
@@ -481,7 +514,8 @@ internal fun GalleryButton(onClick: () -> Unit) {
             .border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
             .background(Color(0xFF3A3A3C))
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Importar de la galería" },
+            .semantics { contentDescription = "Importar de la galería" }
+            .cameraUpright(),
         contentAlignment = Alignment.Center,
     ) {
         Icon(AppIcons.Gallery, null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -519,6 +553,7 @@ internal fun BatchButton(
             Box(
                 Modifier
                     .size(36.dp)
+                    .cameraUpright()
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFFF4F1EA))
                     .then(
@@ -720,6 +755,6 @@ internal fun PermissionScreen(
                 )
             }
         }
-        IconCircleButton(AppIcons.Close, "Cerrar", onBack, Modifier.padding(12.dp), iconSize = 18.dp)
+        IconCircleButton(AppIcons.Close, "Cerrar", onBack, Modifier.padding(8.dp).minimumInteractiveComponentSize(), iconSize = 18.dp)
     }
 }
