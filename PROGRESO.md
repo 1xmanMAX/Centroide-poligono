@@ -713,3 +713,10 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - Contenedor nuevo: SDK reinstalado. FALTA la llave de firma libre (libre-keystore.jks + keystore-libre.properties): pedida al usuario; sin ella no se firma el APK release.
 - To-do priorizada en docs/TODO_MEJORAS.md (A: inicio/ajustes/bóveda, B: escáner/editor/álbum/PDF, C: Foto GPS).
 - Agentes en worktrees: ramas libre-mejora-inicio, libre-mejora-escaner, libre-mejora-geo. Notas: /tmp/claude-0/bench/notes_mejora_<área>.md.
+
+### Mejora del escáner (rama libre-mejora-escaner, 2026-12-13)
+- Hecho (docs/TODO_MEJORAS.md §B): P0 B5, B13, B19, B28. P1: B1/B2/B3 en pantallas propias, B6, B8, B9, B10, B14, B15, B20, B21, B25, B26, B29, B30, B31, B35, B40. P2: B4, B11, B12, B16, B17, B18, B22, B23, B24, B27, B32, B33, B34, B36, B37, B38, B39, B42, B43, B44.
+- No hecho: B7 (lo hace A16, Inicio). B41 (prioridad de hilos según la interacción): necesita señales de scroll/gestos desde la UI compartida (ui/components); con B40 y B42 ya se corta el trabajo obsoleto y se baja la carga en caliente.
+- Para el agente A: degradado de FloatingBar en horizontal y `minimumInteractiveComponentSize` dentro de IconCircleButton (ui/components); llamar `CaptureJournal.recover(container)` también desde Inicio.
+- Novedades técnicas: AutoCaptureGate (autocaptura por tiempo), EditHistory (deshacer general), CaptureJournal (capturas huérfanas), PendingCaptures, ExportJobs + ExportKeeperWorker (WorkManager, notificación con Cancelar), Par.Token (cancelación cooperativa), EditorDraftStore, UserError, LensStep 52 MP en gama alta, DevicePerf con onTrimMemory y estado térmico.
+- Verificado: testDebugUnitTest assembleDebug → 922 tests (887 + 35), 11 omitidos, 0 fallos. Sin cambios en el manifiesto, gradle.properties, versionCode ni app/build.gradle.kts. Sin probar en un móvil real.
