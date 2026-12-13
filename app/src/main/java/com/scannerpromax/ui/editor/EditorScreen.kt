@@ -159,6 +159,53 @@ internal object EditorLayout {
     fun sidePanelWidth(widthDp: Float): Float = (widthDp * 0.42f).coerceIn(280f, if (widthDp >= 1000f) 420f else 360f).coerceAtMost(widthDp * 0.5f)
 }
 
+/**
+ * Disposición del editor sin estado (la usan [EditorScreen] y las capturas de prueba): en horizontal (o pantalla ancha)
+ * vista previa a la izquierda y panel + herramientas a la derecha; en vertical, todo en columna con el panel limitado a
+ * un ancho cómodo (tablets). [tools] recibe si la disposición es de dos paneles.
+ */
+@Composable
+internal fun EditorFrame(
+    topBar: @Composable () -> Unit,
+    preview: @Composable (Modifier) -> Unit,
+    hint: @Composable () -> Unit,
+    idChips: @Composable () -> Unit,
+    panel: @Composable () -> Unit,
+    tools: @Composable (wide: Boolean) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        val wide = EditorLayout.isWide(maxWidth.value, maxHeight.value)
+        val sideW = EditorLayout.sidePanelWidth(maxWidth.value).dp
+        Column(Modifier.fillMaxSize()) {
+            topBar()
+            if (wide) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        preview(Modifier.weight(1f).fillMaxWidth())
+                        hint()
+                    }
+                    Column(
+                        Modifier.width(sideW).fillMaxHeight().navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
+                            idChips()
+                            panel()
+                        }
+                        tools(true)
+                    }
+                }
+            } else {
+                preview(Modifier.weight(1f).fillMaxWidth())
+                hint()
+                idChips()
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { panel() }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Box(Modifier.widthIn(max = EditorMaxPanelWidth)) { tools(false) } }
+            }
+        }
+    }
+}
+
 internal enum class EditorTool(val label: String, val icon: ImageVector) {
     CROP("Recortar", AppIcons.Crop),
     FILTERS("Filtros", AppIcons.Filters),
@@ -396,11 +443,6 @@ fun EditorScreen(
 
     ForcedDarkTheme {
     Box(Modifier.fillMaxSize().background(EditorBackground)) {
-        // Disposición adaptativa: en horizontal (o pantalla ancha) vista previa a la izquierda y panel + herramientas a
-        // la derecha; en vertical, todo en columna con el panel limitado a un ancho cómodo (tablets).
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        val wide = EditorLayout.isWide(maxWidth.value, maxHeight.value)
-        val sideW = EditorLayout.sidePanelWidth(maxWidth.value).dp
         val previewArea: @Composable (Modifier) -> Unit = { m ->
             // ------------------------------------------------ vista previa centrada
             Box(
@@ -572,7 +614,7 @@ fun EditorScreen(
             }
 
         }
-        val toolsArea: @Composable () -> Unit = {
+        val toolsArea: @Composable (Boolean) -> Unit = { wide ->
             // ------------------------------------------------ 4 herramientas
             Row(
                 Modifier
@@ -586,51 +628,31 @@ fun EditorScreen(
                 }
             }
         }
-        Column(Modifier.fillMaxSize()) {
-            // ------------------------------------------------ barra superior: Cancelar | ‹ Página X de N › | Listo
-            EditorTopBar(
-                title = when {
-                    erasing -> "Borrado manual"
-                    pageLabel != null -> pageLabel
-                    else -> "Editar página"
-                },
-                canPrev = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex > 0,
-                canNext = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex >= 0 && pageIndex < pages.size - 1,
-                showPager = pages.size > 1 && pageIndex >= 0 && !erasing,
-                onPrev = { goToPage(pageIndex - 1) },
-                onNext = { goToPage(pageIndex + 1) },
-                onCancel = { requestExit() },
-                onDone = { saveAndExit() },
-                doneEnabled = !session.loading && quadValid && bulkJob == null,
-                saving = session.saving,
-            )
-
-            if (wide) {
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        previewArea(Modifier.weight(1f).fillMaxWidth())
-                        hintArea()
-                    }
-                    Column(
-                        Modifier.width(sideW).fillMaxHeight().navigationBarsPadding(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
-                            idChipsArea()
-                            panelArea()
-                        }
-                        toolsArea()
-                    }
-                }
-            } else {
-                previewArea(Modifier.weight(1f).fillMaxWidth())
-                hintArea()
-                idChipsArea()
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { panelArea() }
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Box(Modifier.widthIn(max = EditorMaxPanelWidth)) { toolsArea() } }
-            }
-        }
-        }
+        EditorFrame(
+            topBar = {
+                EditorTopBar(
+                    title = when {
+                        erasing -> "Borrado manual"
+                        pageLabel != null -> pageLabel
+                        else -> "Editar página"
+                    },
+                    canPrev = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex > 0,
+                    canNext = !erasing && !session.loading && !session.saving && bulkJob == null && pageIndex >= 0 && pageIndex < pages.size - 1,
+                    showPager = pages.size > 1 && pageIndex >= 0 && !erasing,
+                    onPrev = { goToPage(pageIndex - 1) },
+                    onNext = { goToPage(pageIndex + 1) },
+                    onCancel = { requestExit() },
+                    onDone = { saveAndExit() },
+                    doneEnabled = !session.loading && quadValid && bulkJob == null,
+                    saving = session.saving,
+                )
+            },
+            preview = previewArea,
+            hint = hintArea,
+            idChips = idChipsArea,
+            panel = panelArea,
+            tools = toolsArea,
+        )
 
         ProgressHud(
             visible = session.saving && bulkProgress == null,
@@ -881,7 +903,7 @@ internal fun HoldForOriginal(showing: Boolean, onShow: (Boolean) -> Unit) {
 
 /** Botón de deshacer/rehacer del editor (área táctil de 48 dp). */
 @Composable
-private fun UndoRedoButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun UndoRedoButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .size(48.dp)

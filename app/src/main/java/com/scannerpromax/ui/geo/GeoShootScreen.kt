@@ -515,7 +515,7 @@ private fun PhotoReviewDialog(store: GeoPhotoStore, m: GeoPhotoMeta, processing:
 )
 
 @Composable
-private fun OverlayChip(text: String, active: Boolean = false, onClick: (() -> Unit)? = null) {
+internal fun OverlayChip(text: String, active: Boolean = false, onClick: (() -> Unit)? = null) {
     Text(
         text,
         color = if (active) Color.Black else Color.White,
@@ -804,7 +804,7 @@ private fun InAppGeoCamera(
 
 /** «Abriendo cámara…» o, si la vista previa no da imagen, el aviso con «Reintentar» y «Usar la cámara del teléfono». */
 @Composable
-private fun CameraStatusOverlay(
+internal fun CameraStatusOverlay(
     error: String?, diag: String, nativaDisponible: Boolean,
     onRetry: () -> Unit, onNative: () -> Unit, modifier: Modifier = Modifier,
 ) {
@@ -839,7 +839,7 @@ private fun GpsInfoDialog(tracker: GeoLocationTracker, onDismiss: () -> Unit) {
 
 /** Botón redondo translúcido con un símbolo (sobre la imagen de la cámara). */
 @Composable
-private fun RoundIcon(symbol: String, label: String, active: Boolean = false, big: Boolean = false, onClick: () -> Unit) {
+internal fun RoundIcon(symbol: String, label: String, active: Boolean = false, big: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.size(if (big) 48.dp else 40.dp).clip(CircleShape)
             .background(if (active) Color(0xFFFFD60A) else Color.Black.copy(alpha = 0.45f))
@@ -852,7 +852,7 @@ private fun RoundIcon(symbol: String, label: String, active: Boolean = false, bi
 
 /** Miniatura de la última foto del lote con el contador; tocar = revisarla (encuadre o deshacer). */
 @Composable
-private fun LastShotThumb(store: GeoPhotoStore, m: GeoPhotoMeta?, n: Int, processing: Set<String>, onReview: (GeoPhotoMeta) -> Unit) {
+internal fun LastShotThumb(store: GeoPhotoStore, m: GeoPhotoMeta?, n: Int, processing: Set<String>, onReview: (GeoPhotoMeta) -> Unit) {
     if (n == 0) { Spacer(Modifier.size(56.dp)); return }
     Box(Modifier.size(56.dp)) {
         Box(
@@ -871,7 +871,7 @@ private fun LastShotThumb(store: GeoPhotoStore, m: GeoPhotoMeta?, n: Int, proces
 
 /** GPS mínimo: punto de color y «±4 m» (tocar = permiso, ajustes de ubicación o detalles). */
 @Composable
-private fun GpsDot(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit, onInfo: () -> Unit = {}) {
+internal fun GpsDot(s: GeoLiveState, hasPerm: Boolean, onPermission: () -> Unit, onInfo: () -> Unit = {}) {
     val ctx = LocalContext.current
     val acc = s.fix?.accuracyM
     val nivel = CamaraUi.nivelGps(hasPerm, s.providersEnabled, acc, s.fix != null)

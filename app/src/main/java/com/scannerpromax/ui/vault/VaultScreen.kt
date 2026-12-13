@@ -392,7 +392,7 @@ private const val PAGE_SETTINGS = "settings"
 // ---------------------------------------------------------------------------------------------- crear
 
 @Composable
-private fun VaultSetupPage(onBack: () -> Unit, onCreate: (allowPin: Boolean, recoveryCode: String?) -> Unit) {
+internal fun VaultSetupPage(onBack: () -> Unit, onCreate: (allowPin: Boolean, recoveryCode: String?) -> Unit) {
     val ui = MaterialTheme.ui
     val context = LocalContext.current
     var allowPin by rememberSaveable { mutableStateOf(true) }
@@ -491,7 +491,7 @@ private fun copySensitive(context: Context, text: String) {
 // ---------------------------------------------------------------------------------------------- bloqueada
 
 @Composable
-private fun VaultLockedPage(
+internal fun VaultLockedPage(
     onBack: () -> Unit,
     onUnlock: () -> Unit,
     onSettings: () -> Unit,
@@ -564,7 +564,7 @@ private fun RecoveryInputDialog(onDismiss: () -> Unit, onConfirm: (String) -> Un
 // ---------------------------------------------------------------------------------------------- lista
 
 @Composable
-private fun VaultListPage(
+internal fun VaultListPage(
     container: AppContainer,
     items: List<VaultItem>,
     images: VaultImages,
