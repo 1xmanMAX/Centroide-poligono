@@ -95,7 +95,7 @@ class ScanForResultActivity : ComponentActivity() {
                 value = if (editId != null && runCatching { container.documents.getForIntegration(editId) }.getOrNull() == null) {
                     ParseResult.Rejected(
                         ScanContract.ERROR_DOCUMENT_NOT_FOUND,
-                        "Este escaneo ya no está en Escáner Pro Max (se borró o se reinstaló la app). Escanéalo de nuevo.",
+                        "Este escaneo ya no está en ESCÁNER PRO MAX (se borró o se reinstaló la app). Escanéalo de nuevo.",
                     )
                 } else r
             }

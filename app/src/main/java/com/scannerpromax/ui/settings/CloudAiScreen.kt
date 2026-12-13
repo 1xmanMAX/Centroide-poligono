@@ -104,7 +104,7 @@ fun CloudAiScreen(container: AppContainer, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val keys = container.cloudKeys
     val settingsFlow = remember(container) { container.settings.settings }
-    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = LatestSettings.orDefault())
     val usage by container.cloudUsage.usage.collectAsStateWithLifecycle()
     // Estado de la clave por proveedor (se relee tras guardar/borrar).
     var keyVersion by remember { mutableStateOf(0) }

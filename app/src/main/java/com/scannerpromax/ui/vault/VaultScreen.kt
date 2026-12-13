@@ -5,10 +5,8 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.PersistableBundle
-import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,9 +14,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.scannerpromax.ui.components.CenteredScrollPage
+import com.scannerpromax.ui.components.CompactMoreButton
+import com.scannerpromax.ui.components.DocumentCellMin
+import com.scannerpromax.ui.components.GridMaxWidth
+import com.scannerpromax.ui.components.PillChip
+import com.scannerpromax.ui.components.TextLinkButton
+import com.scannerpromax.ui.components.centeredSidePadding
+import com.scannerpromax.ui.components.safeHorizontalInsets
+import com.scannerpromax.ui.components.windowSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,8 +51,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,9 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -140,6 +146,8 @@ fun VaultScreen(
     container: AppContainer,
     initialSettings: Boolean,
     onBack: () -> Unit,
+    /** Documento de Inicio que mover aquí en cuanto la Bóveda esté abierta (se pidió antes de crearla). */
+    moveDocId: String? = null,
     /** Escanear dentro de la Bóveda: abre la cámara con el documento oculto [docId] en el modo dado. */
     onScan: (ScanMode, String) -> Unit,
 ) {
@@ -154,6 +162,7 @@ fun VaultScreen(
     var page by rememberSaveable { mutableStateOf(if (initialSettings) PAGE_SETTINGS else PAGE_MAIN) }
     var viewerId by rememberSaveable { mutableStateOf<String?>(null) }
     val images = remember { VaultImages() }
+    val actions = remember { VaultItemActionState() }
 
     // Busy (cifrar, descifrar, PDF…)
     var busyMessage by remember { mutableStateOf<String?>(null) }
@@ -169,7 +178,9 @@ fun VaultScreen(
             busyMessage = message
             busyProgress = -1f
             try {
-                block { p -> busyProgress = p }
+                // Operación en curso: la Bóveda no se bloquea a mitad (inactividad, salir de la app); cada avance cuenta
+                // como actividad.
+                vault.busy { block { p -> busyProgress = p; vault.touch() } }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: VaultAuthCancelled) {
@@ -188,6 +199,8 @@ fun VaultScreen(
 
     // Al salir de las pantallas de la Bóveda: bloqueo «Inmediato» y miniaturas descifradas fuera de la memoria.
     DisposableEffect(Unit) {
+        // De vuelta de un escaneo hecho dentro: vuelven las reglas normales de bloqueo.
+        vault.scanInProgress = false
         onDispose {
             images.clear()
             vault.onLeftVault()
@@ -206,6 +219,19 @@ fun VaultScreen(
                     if (n > 0) snackbar.showSnackbar(if (n == 1) "Documento guardado cifrado" else "$n documentos guardados cifrados")
                 }
             }
+        }
+    }
+
+    // «Mover a la Bóveda» pedido desde Inicio sin Bóveda: al crearla (o abrirla), se completa el traslado.
+    var pendingMove by rememberSaveable { mutableStateOf(moveDocId) }
+    LaunchedEffect(state, pendingMove, busyJob == null) {
+        val id = pendingMove ?: return@LaunchedEffect
+        if (state != VaultState.UNLOCKED || busyJob != null) return@LaunchedEffect
+        pendingMove = null
+        val title = container.documents.get(id)?.title ?: return@LaunchedEffect
+        runBusy("Cifrando en la $VAULT_NAME…") {
+            vault.moveToVault(id)
+            snackbar.showSnackbar("«$title» está ahora en la $VAULT_NAME")
         }
     }
 
@@ -281,12 +307,16 @@ fun VaultScreen(
                 item = viewing,
                 images = images,
                 onBack = { viewerId = null },
+                onShare = { actions.share = viewing },
+                menu = actions.menuFor(viewing, onOpen = null),
             )
             else -> VaultListPage(
                 container = container,
                 items = items,
                 images = images,
-                snackbar = snackbar,
+                actions = actions,
+                needsRewrap = store.needsRewrap,
+                onRewrap = { page = PAGE_SETTINGS },
                 onBack = onBack,
                 onLock = { vault.lock() },
                 onSettings = { page = PAGE_SETTINGS },
@@ -294,30 +324,23 @@ fun VaultScreen(
                 onScan = { mode ->
                     runBusy("Preparando el escáner…") {
                         val id = vault.newScanDocument(mode)
+                        // No bloquear al ir a la cámara ni por inactividad mientras se escanea: al volver no se pide la
+                        // huella otra vez (salir de la app sí bloquea).
+                        vault.scanInProgress = true
                         onScan(mode, id)
                     }
                 },
-                runBusy = ::runBusy,
-            )
-        }
-
-        if (store.needsRewrap && state == VaultState.UNLOCKED && page == PAGE_MAIN && viewing == null) {
-            Text(
-                "Abierta con la clave de recuperación: vuelve a protegerla en Ajustes › $VAULT_NAME.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 4.dp, start = 20.dp, end = 20.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SystemOrange)
-                    .clickable { page = PAGE_SETTINGS }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
 
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp))
+        VaultItemDialogs(
+            container = container,
+            state = actions,
+            snackbar = snackbar,
+            runBusy = ::runBusy,
+            onRemoved = { id -> if (viewerId == id) viewerId = null },
+        )
         ProgressHud(
             visible = busyMessage != null,
             message = busyMessage.orEmpty(),
@@ -373,18 +396,12 @@ private fun VaultSetupPage(onBack: () -> Unit, onCreate: (allowPin: Boolean, rec
     val ui = MaterialTheme.ui
     val context = LocalContext.current
     var allowPin by rememberSaveable { mutableStateOf(true) }
-    val code = rememberSaveable { RecoveryKey.generate() }
+    // remember (no rememberSaveable): la clave no debe ir al estado que Android guarda para restaurar la actividad. Si
+    // el proceso muere antes de crear la Bóveda, se genera otra (y hay que anotarla otra vez).
+    val code = remember { RecoveryKey.generate() }
     var saved by rememberSaveable { mutableStateOf(false) }
     var skipConfirm by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-    ) {
+    CenteredScrollPage {
         LargeTitleHeader(title = VAULT_NAME, backLabel = "Documentos", onBack = onBack)
         Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(52.dp))
@@ -428,16 +445,8 @@ private fun VaultSetupPage(onBack: () -> Unit, onCreate: (allowPin: Boolean, rec
                         color = ui.label,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Copiar",
-                        color = ui.accent,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { copySensitive(context, code) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                    Spacer(Modifier.height(4.dp))
+                    TextLinkButton("Copiar", icon = AppIcons.Copy, onClick = { copySensitive(context, code) })
                 }
             }
             item { CheckRow(title = "La he guardado en un lugar seguro", selected = saved, onClick = { saved = !saved }) }
@@ -450,16 +459,8 @@ private fun VaultSetupPage(onBack: () -> Unit, onCreate: (allowPin: Boolean, rec
                 onClick = { onCreate(allowPin, code) },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "Crear sin clave de recuperación",
-                color = ui.secondaryLabel,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { skipConfirm = true }
-                    .padding(8.dp),
-            )
+            Spacer(Modifier.height(8.dp))
+            TextLinkButton("Crear sin clave de recuperación", color = ui.secondaryLabel, onClick = { skipConfirm = true })
         }
     }
     if (skipConfirm) ConfirmDialog(
@@ -502,12 +503,8 @@ private fun VaultLockedPage(
     var askRecovery by remember { mutableStateOf(false) }
     // Pide la huella nada más entrar (una vez por visita).
     LaunchedEffect(Unit) { if (autoPrompt) onUnlock() }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
+    val compact = windowSize().isCompactHeight
+    CenteredScrollPage(verticalArrangement = Arrangement.Top) {
         LargeTitleHeader(
             title = VAULT_NAME,
             backLabel = "Documentos",
@@ -517,13 +514,11 @@ private fun VaultLockedPage(
         Column(
             Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 32.dp),
+                .padding(start = 32.dp, end = 32.dp, top = if (compact) 8.dp else 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(64.dp))
-            Spacer(Modifier.height(16.dp))
+            Icon(AppIcons.Lock, contentDescription = null, tint = ui.accent, modifier = Modifier.size(if (compact) 40.dp else 64.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
             Text("$VAULT_NAME bloqueada", style = MaterialTheme.typography.titleLarge, color = ui.label)
             Spacer(Modifier.height(6.dp))
             Text(
@@ -535,16 +530,8 @@ private fun VaultLockedPage(
             Spacer(Modifier.height(28.dp))
             PrimaryCapsuleButton(text = "Desbloquear", icon = AppIcons.Lock, onClick = onUnlock)
             if (hasRecovery) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "Usar la clave de recuperación",
-                    color = ui.accent,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { askRecovery = true }
-                        .padding(8.dp),
-                )
+                Spacer(Modifier.height(8.dp))
+                TextLinkButton("Usar la clave de recuperación", onClick = { askRecovery = true })
             }
         }
     }
@@ -581,60 +568,37 @@ private fun VaultListPage(
     container: AppContainer,
     items: List<VaultItem>,
     images: VaultImages,
-    snackbar: SnackbarHostState,
+    actions: VaultItemActionState,
+    needsRewrap: Boolean,
+    onRewrap: () -> Unit,
     onBack: () -> Unit,
     onLock: () -> Unit,
     onSettings: () -> Unit,
     onOpen: (VaultItem) -> Unit,
     onScan: (ScanMode) -> Unit,
-    runBusy: (String, suspend ((Float) -> Unit) -> Unit) -> Unit,
 ) {
     val ui = MaterialTheme.ui
-    val context = LocalContext.current
-    val vault = container.vault
-    var menuOpen by remember { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
-    var renameTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var categoryTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var shareTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var exportTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var restoreTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var deleteTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var pendingExport by remember { mutableStateOf<File?>(null) }
-
-    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        vault.externalPickerOpen = false
-        val pdf = pendingExport
-        pendingExport = null
-        if (pdf == null) return@rememberLauncherForActivityResult
-        if (uri == null) {
-            com.scannerpromax.vault.SecureDelete.wipe(pdf)
-            return@rememberLauncherForActivityResult
-        }
-        runBusy("Guardando PDF…") {
-            withContext(Dispatchers.IO) {
-                try {
-                    context.contentResolver.openOutputStream(uri)?.use { out -> pdf.inputStream().use { it.copyTo(out) } }
-                        ?: throw java.io.IOException("No se pudo escribir el archivo")
-                } finally {
-                    com.scannerpromax.vault.SecureDelete.wipe(pdf)
-                }
-            }
-            snackbar.showSnackbar("PDF exportado (sin cifrar)")
-        }
-    }
-
     val counts = remember(items) { items.groupingBy { it.category }.eachCount() }
     val shown = remember(items, category) {
         items.filter { category == null || it.category == category }.sortedByDescending { it.updatedAt }
     }
+    val win = windowSize()
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val (safeL, safeR) = safeHorizontalInsets()
+        // Cuadrícula adaptativa centrada (2 columnas en móvil, más en horizontal / tablet) con márgenes seguros.
+        val side = centeredSidePadding(maxWidth - safeL - safeR, GridMaxWidth, 20.dp)
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = statusTop, bottom = FloatingBarContentPadding + navBottom),
+            columns = GridCells.Adaptive(DocumentCellMin - 8.dp),
+            contentPadding = PaddingValues(
+                start = side + safeL,
+                end = side + safeR,
+                top = statusTop,
+                bottom = FloatingBarContentPadding + navBottom,
+            ),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier.fillMaxSize(),
@@ -645,39 +609,28 @@ private fun VaultListPage(
                     backLabel = "Documentos",
                     onBack = onBack,
                     horizontalPadding = 0.dp,
+                    titleStyle = if (win.isCompactHeight) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
                     subtitle = "Cifrada · " + if (items.size == 1) "1 documento" else "${items.size} documentos",
                     actions = {
                         IconCircleButton(AppIcons.Lock, contentDescription = "Bloquear", onClick = onLock)
                         Spacer(Modifier.size(10.dp))
-                        Box {
-                            IconCircleButton(AppIcons.More, contentDescription = "Más opciones", onClick = { menuOpen = true })
-                            MoreMenu(
-                                expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false },
-                                groups = listOf(
-                                    listOf(
-                                        MoreMenuItem("Escanear DNI", AppIcons.Scan) { onScan(ScanMode.ID_CARD) },
-                                        MoreMenuItem("Escanear documento", AppIcons.Scan) { onScan(ScanMode.DOCUMENT) },
-                                    ),
-                                    listOf(
-                                        MoreMenuItem("Bloquear", AppIcons.Lock, onClick = onLock),
-                                        MoreMenuItem("Ajustes de la $VAULT_NAME", AppIcons.Settings, onClick = onSettings),
-                                    ),
-                                ),
-                            )
-                        }
+                        IconCircleButton(AppIcons.Settings, contentDescription = "Ajustes de la $VAULT_NAME", onClick = onSettings)
                     },
                 )
             }
+            // Abierta con la clave de recuperación: aviso dentro de la lista (antes tapaba la cabecera), pulsable.
+            if (needsRewrap) item(key = "rewrap", span = { GridItemSpan(maxLineSpan) }) {
+                RewrapBanner(onClick = onRewrap)
+            }
             item(key = "chips", span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Chip("Todas", category == null) { category = null } }
+                    item(key = "all") { PillChip("Todas", category == null, onClick = { category = null }) }
                     VaultCategory.entries.forEach { c ->
                         item(key = c.key) {
                             val n = counts[c.key] ?: 0
-                            Chip(if (n > 0) "${c.label} · $n" else c.label, category == c.key) {
+                            PillChip(if (n > 0) "${c.label} · $n" else c.label, category == c.key, onClick = {
                                 category = if (category == c.key) null else c.key
-                            }
+                            })
                         }
                     }
                 }
@@ -693,36 +646,25 @@ private fun VaultListPage(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Pulsa «Escanear DNI» o «Escanear», o usa «Mover a la $VAULT_NAME» en el menú de un documento.",
+                            if (items.isEmpty()) "Pulsa «Escanear DNI» o «Escanear», o usa «Mover a la $VAULT_NAME» en el menú de un documento."
+                            else "Elige «Todas» o cambia la categoría de un documento desde su menú •••.",
                             style = MaterialTheme.typography.bodyMedium, color = ui.secondaryLabel, textAlign = TextAlign.Center,
                         )
                     }
                 }
             } else {
-                items(shown, key = { it.id }) { item ->
+                items(shown, key = { it.id }, contentType = { "vaultCard" }) { item ->
                     VaultCard(
                         item = item,
                         thumb = { mod -> VaultThumb(container, item, images, mod) },
                         onClick = { onOpen(item) },
-                        menu = listOf(
-                            listOf(
-                                MoreMenuItem("Ver", AppIcons.Document) { onOpen(item) },
-                                MoreMenuItem("Renombrar", AppIcons.Rename) { renameTarget = item },
-                                MoreMenuItem("Categoría", AppIcons.Folder) { categoryTarget = item },
-                            ),
-                            listOf(
-                                MoreMenuItem("Compartir PDF", AppIcons.Share) { shareTarget = item },
-                                MoreMenuItem("Exportar PDF", AppIcons.Export) { exportTarget = item },
-                                MoreMenuItem("Sacar de la $VAULT_NAME", AppIcons.Folder) { restoreTarget = item },
-                            ),
-                            listOf(MoreMenuItem("Eliminar", AppIcons.Trash, destructive = true) { deleteTarget = item }),
-                        ),
+                        menu = actions.menuFor(item) { onOpen(item) },
                     )
                 }
             }
         }
 
-        FloatingBar(Modifier.align(Alignment.BottomCenter)) {
+        FloatingBar(Modifier.align(Alignment.BottomCenter), fadeHeight = if (win.isCompactHeight) 96.dp else 150.dp) {
             PrimaryCapsuleButton(
                 text = "Escanear DNI", icon = AppIcons.Scan, onClick = { onScan(ScanMode.ID_CARD) }, compact = true, tonal = true,
                 modifier = Modifier.weight(1f, fill = false),
@@ -732,122 +674,36 @@ private fun VaultListPage(
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
-        MenuScrim(visible = menuOpen)
-    }
-
-    renameTarget?.let { item ->
-        RenameDialog(
-            initial = item.title,
-            onConfirm = { name -> runBusy("Guardando…") { withContext(Dispatchers.IO) { vault.store.rename(item.id, name) } } },
-            onDismiss = { renameTarget = null },
-        )
-    }
-    categoryTarget?.let { item ->
-        OptionsSheet(
-            title = "Categoría",
-            options = VaultCategory.entries.toList(),
-            selected = VaultCategory.of(item.category),
-            label = { it.label },
-            onSelect = { c -> runBusy("Guardando…") { withContext(Dispatchers.IO) { vault.store.setCategory(item.id, c) } } },
-            onDismiss = { categoryTarget = null },
-        )
-    }
-    shareTarget?.let { item ->
-        ConfirmDialog(
-            title = "¿Compartir sin cifrar?",
-            message = "Se creará una copia en PDF SIN cifrar de «${item.title}» para la app que elijas. Esa app (y quien " +
-                "reciba el archivo) podrá guardarla y verla sin tu huella.",
-            confirmLabel = "Compartir",
-            icon = AppIcons.Share,
-            onConfirm = {
-                runBusy("Generando PDF…") { progress ->
-                    val pdf = buildVaultPdf(container, item, progress)
-                    vault.markSharing()
-                    val intent = container.imageExporter.shareChooser(listOf(pdf), "application/pdf", "Compartir PDF")
-                    try {
-                        context.startActivity(intent)
-                    } catch (_: ActivityNotFoundException) {
-                        snackbar.showSnackbar("No hay apps para compartir")
-                    }
-                }
-            },
-            onDismiss = { shareTarget = null },
-        )
-    }
-    exportTarget?.let { item ->
-        ConfirmDialog(
-            title = "¿Exportar sin cifrar?",
-            message = "El PDF de «${item.title}» se guardará SIN cifrar donde elijas (Descargas, Drive…). Cualquiera con " +
-                "acceso a esa carpeta podrá abrirlo.",
-            confirmLabel = "Exportar",
-            icon = AppIcons.Export,
-            onConfirm = {
-                runBusy("Generando PDF…") { progress ->
-                    val pdf = buildVaultPdf(container, item, progress)
-                    pendingExport = pdf
-                    vault.externalPickerOpen = true
-                    try {
-                        saveLauncher.launch(safeFileName(item.title) + ".pdf")
-                    } catch (_: ActivityNotFoundException) {
-                        vault.externalPickerOpen = false
-                        pendingExport = null
-                        com.scannerpromax.vault.SecureDelete.wipe(pdf)
-                        snackbar.showSnackbar("No hay un selector de archivos disponible")
-                    }
-                }
-            },
-            onDismiss = { exportTarget = null },
-        )
-    }
-    restoreTarget?.let { item ->
-        ConfirmDialog(
-            title = "¿Sacar de la $VAULT_NAME?",
-            message = "«${item.title}» volverá a la lista de documentos SIN cifrar: saldrá en la búsqueda y se podrá abrir sin tu huella.",
-            confirmLabel = "Sacar",
-            icon = AppIcons.Folder,
-            onConfirm = {
-                runBusy("Descifrando…") {
-                    vault.restore(item.id)
-                    snackbar.showSnackbar("Documento devuelto a la lista")
-                }
-            },
-            onDismiss = { restoreTarget = null },
-        )
-    }
-    deleteTarget?.let { item ->
-        ConfirmDialog(
-            title = "¿Eliminar de la $VAULT_NAME?",
-            message = "Se borrará «${item.title}» con sus ${item.pages.size} página(s). Esta acción no se puede deshacer.",
-            confirmLabel = "Eliminar",
-            destructive = true,
-            icon = AppIcons.Trash,
-            onConfirm = {
-                runBusy("Eliminando…") {
-                    withContext(Dispatchers.IO) { vault.store.delete(item.id) }
-                    snackbar.showSnackbar("Documento eliminado")
-                }
-            },
-            onDismiss = { deleteTarget = null },
-        )
     }
 }
 
+/** Aviso «abierta con la clave de recuperación»: naranja claro con texto oscuro (contraste ≥ 4,5:1), lleva a Ajustes. */
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun RewrapBanner(onClick: () -> Unit) {
     val ui = MaterialTheme.ui
-    Text(
-        label,
-        style = MaterialTheme.typography.bodySmall,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) ui.onAccent else ui.label,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) ui.accent else ui.card)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    )
+    val fg = if (ui.isDark) Color(0xFFFFD60A) else Color(0xFF8A4B00)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SystemOrange.copy(alpha = if (ui.isDark) 0.22f else 0.16f))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Warning, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.size(10.dp))
+        Text(
+            "Abierta con la clave de recuperación: toca para volver a protegerla con tu huella o PIN.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (ui.isDark) Color.White else Color(0xFF3D2200),
+            modifier = Modifier.weight(1f),
+        )
+        Icon(AppIcons.Chevron, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
+    }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun VaultCard(
     item: VaultItem,
@@ -857,6 +713,8 @@ private fun VaultCard(
 ) {
     val ui = MaterialTheme.ui
     var open by remember { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val meta = VaultCategory.of(item.category).label + " · " + if (item.pages.size == 1) "1 página" else "${item.pages.size} páginas"
     Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier
@@ -864,20 +722,28 @@ private fun VaultCard(
                 .aspectRatio(0.78f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(ui.card)
-                .clickable(onClick = onClick),
+                .combinedClickable(
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClickLabel = "Ver",
+                    onLongClickLabel = "Más opciones",
+                    onLongClick = {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        open = true
+                    },
+                    onClick = onClick,
+                )
+                // TalkBack: «DNI de Ana, DNI · 2 páginas, botón»
+                .semantics { contentDescription = "${item.title}, $meta" },
         ) {
             thumb(Modifier.fillMaxSize())
         }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clearAndSetSemantics { }) {
                 Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = ui.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    VaultCategory.of(item.category).label + " · " + if (item.pages.size == 1) "1 página" else "${item.pages.size} páginas",
-                    style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel, maxLines = 1,
-                )
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = ui.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box {
-                IconCircleButton(AppIcons.More, contentDescription = "Opciones de ${item.title}", onClick = { open = true }, size = 32.dp, iconSize = 18.dp, elevation = 0.dp)
+                CompactMoreButton(contentDescription = "Opciones de ${item.title}", onClick = { open = true })
                 MoreMenu(expanded = open, onDismissRequest = { open = false }, groups = menu)
             }
         }
@@ -889,10 +755,10 @@ private fun VaultCard(
 private fun VaultThumb(container: AppContainer, item: VaultItem, images: VaultImages, modifier: Modifier) {
     val first = item.pages.firstOrNull()
     val rel = first?.thumb ?: first?.image
-    val bmp by produceState(images.get(item.id, rel, THUMB_PX), item.id, rel) {
+    val bmp by produceState(images.get(item.id, rel, VAULT_THUMB_PX), item.id, rel) {
         if (rel != null && value == null) {
             value = withContext(Dispatchers.IO) {
-                runCatching { images.load(item.id, rel, THUMB_PX) { container.vault.store.readBytes(item.id, rel) } }.getOrNull()
+                runCatching { images.load(item.id, rel, VAULT_THUMB_PX) { container.vault.store.readBytes(item.id, rel) } }.getOrNull()
             }
         }
     }
@@ -900,99 +766,6 @@ private fun VaultThumb(container: AppContainer, item: VaultItem, images: VaultIm
         val b = bmp
         if (b != null) Image(b, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Icon(AppIcons.Lock, contentDescription = null, tint = MaterialTheme.ui.tertiaryLabel, modifier = Modifier.size(28.dp))
-    }
-}
-
-private const val THUMB_PX = 480
-private const val PAGE_PX = 2400
-
-/** Imágenes descifradas en memoria (miniaturas y páginas del visor). */
-class VaultImages {
-    private val cache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
-    }
-
-    fun get(itemId: String, rel: String?, maxSide: Int): ImageBitmap? = rel?.let { cache.get("$itemId/$it@$maxSide") }
-
-    fun load(itemId: String, rel: String, maxSide: Int, bytes: () -> ByteArray): ImageBitmap? {
-        cache.get("$itemId/$rel@$maxSide")?.let { return it }
-        val data = bytes()
-        try {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(data, 0, data.size, o)
-            var sample = 1
-            while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxSide) sample *= 2
-            val bmp = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-            return bmp.asImageBitmap().also { cache.put("$itemId/$rel@$maxSide", it) }
-        } finally {
-            data.fill(0)
-        }
-    }
-
-    fun clear() = cache.evictAll()
-}
-
-// ---------------------------------------------------------------------------------------------- visor
-
-@Composable
-private fun VaultViewer(container: AppContainer, item: VaultItem, images: VaultImages, onBack: () -> Unit) {
-    val ui = MaterialTheme.ui
-    val pager = rememberPagerState { item.pages.size }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(if (ui.isDark) Color.Black else ui.groupedBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        LargeTitleHeader(
-            title = item.title,
-            backLabel = VAULT_NAME,
-            onBack = onBack,
-            subtitle = if (item.pages.isEmpty()) null else "Página ${pager.currentPage + 1} de ${item.pages.size}",
-            titleStyle = MaterialTheme.typography.titleLarge,
-        )
-        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), key = { it }) { index ->
-            val rel = item.pages[index].image
-            val bmp by produceState(images.get(item.id, rel, PAGE_PX), item.id, rel) {
-                if (value == null) value = withContext(Dispatchers.IO) {
-                    runCatching { images.load(item.id, rel, PAGE_PX) { container.vault.store.readBytes(item.id, rel) } }.getOrNull()
-                }
-            }
-            ZoomableImage(bmp)
-        }
-    }
-}
-
-@Composable
-private fun ZoomableImage(bmp: ImageBitmap?) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var ox by remember { mutableFloatStateOf(0f) }
-    var oy by remember { mutableFloatStateOf(0f) }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .padding(12.dp)
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 5f)
-                    if (scale == 1f) { ox = 0f; oy = 0f } else { ox += pan.x; oy += pan.y }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (bmp == null) {
-            Text("Descifrando…", color = MaterialTheme.ui.secondaryLabel)
-        } else {
-            Image(
-                bmp,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = ox; translationY = oy },
-            )
-        }
     }
 }
 
@@ -1022,15 +795,7 @@ private fun VaultSettingsPage(
     val created = state != VaultState.NOT_CREATED
     val unlocked = state == VaultState.UNLOCKED
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-    ) {
+    CenteredScrollPage {
         LargeTitleHeader(title = VAULT_NAME, backLabel = backLabel, onBack = onBack)
         InsetGroup(
             header = "Bloqueo",
@@ -1192,7 +957,13 @@ private fun VaultSettingsPage(
                 fontSize = 16.sp,
                 color = MaterialTheme.ui.label,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { copySensitive(context, code) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            TextLinkButton(
+                "Copiar",
+                icon = AppIcons.Copy,
+                onClick = { copySensitive(context, code) },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
             )
         }
     }
@@ -1216,7 +987,19 @@ private fun VaultSettingsPage(
         confirmLabel = "Continuar",
         destructive = true,
         icon = AppIcons.Warning,
-        onConfirm = { reset2 = true },
+        onConfirm = {
+            // Con la clave aún válida, borrar exige la huella/PIN (quien coge el móvil desbloqueado no puede vaciarla).
+            // Si la clave se invalidó o el teléfono ya no tiene bloqueo seguro, no hay forma de autenticar: se permite.
+            runBusy("Comprobando tu identidad…") {
+                val act = context.findFragmentActivity() ?: throw IllegalStateException("Sin actividad")
+                try {
+                    unlockVault(act, vault)
+                } catch (_: VaultKeyInvalidatedException) {
+                } catch (_: VaultSetupProblem) {
+                }
+                reset2 = true
+            }
+        },
         onDismiss = { reset1 = false },
     )
     if (reset2) {

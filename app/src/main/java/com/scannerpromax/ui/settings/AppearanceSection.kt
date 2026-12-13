@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -69,7 +70,8 @@ internal fun AppearanceContent(
     dynamicAvailable: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
 ) {
     InsetGroup(header = "Vista previa") {
-        item { ThemePreview(Modifier.padding(14.dp)) }
+        // Maqueta: TalkBack la anuncia como una sola cosa, no como documentos reales.
+        item { ThemePreview(Modifier.padding(14.dp).clearAndSetSemantics { contentDescription = "Vista previa del tema" }) }
     }
     InsetGroup(
         header = "Modo",
@@ -99,6 +101,8 @@ internal fun AppearanceContent(
             )
         }
     }
+    // Solo tiene efecto en oscuro: con el modo Claro fijo se desactiva (con Sistema puede tocar de noche).
+    val lightOnly = settings.darkTheme == false
     InsetGroup(footer = "En modo oscuro, el fondo pasa a negro puro: ahorra batería en pantallas OLED/AMOLED.") {
         item {
             ToggleRow(
@@ -106,6 +110,8 @@ internal fun AppearanceContent(
                 icon = AppIcons.Moon,
                 iconTint = SystemGray,
                 checked = settings.pureBlack,
+                enabled = !lightOnly,
+                subtitle = if (lightOnly) "Solo en modo oscuro" else null,
                 onCheckedChange = { v -> onUpdate { it.copy(pureBlack = v) } },
             )
         }
@@ -195,10 +201,10 @@ internal fun ThemePreview(modifier: Modifier = Modifier) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Documentos", style = MaterialTheme.typography.titleMedium, color = ui.label, modifier = Modifier.weight(1f))
-            Text("Seleccionar", style = MaterialTheme.typography.bodyMedium, color = ui.accent)
+            Text("Ajustes", style = MaterialTheme.typography.bodyMedium, color = ui.accent)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PreviewChip("Todos", selected = true)
+            PreviewChip("Todas", selected = true)
             PreviewChip("Facturas", selected = false)
             PreviewChip("Obra", selected = false)
         }
@@ -239,14 +245,14 @@ internal fun ThemePreview(modifier: Modifier = Modifier) {
 @Composable
 private fun PreviewChip(text: String, selected: Boolean) {
     val ui = MaterialTheme.ui
-    val cs = MaterialTheme.colorScheme
+    // Igual que las cápsulas reales de Inicio y la Bóveda (PillChip): elegida en el acento.
     Box(
         Modifier
             .clip(PillShape)
-            .background(if (selected) cs.secondaryContainer else ui.card)
+            .background(if (selected) ui.accent else ui.card)
             .then(if (selected) Modifier else Modifier.border(0.5.dp, ui.opaqueSeparator, PillShape))
             .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        Text(text, fontSize = 13.sp, color = if (selected) cs.onSecondaryContainer else ui.label, fontWeight = FontWeight.Medium)
+        Text(text, fontSize = 13.sp, color = if (selected) ui.onAccent else ui.label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }

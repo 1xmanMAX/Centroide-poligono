@@ -10,40 +10,40 @@ adaptativos y pérdida de trabajo si Android mata el proceso.
 
 ## A. Inicio, navegación, Ajustes, Bóveda y componentes (`libre-mejora-inicio`)
 P0
-- [ ] A1 Bóveda: el bloqueo por inactividad/segundo plano corta operaciones largas (cifrar, sacar, PDF) → contador de operaciones en curso; `touch()` en el progreso.
-- [ ] A2 Bóveda: el visor no deja pasar de página (gestos) ni limita el arrastre → ceder el gesto al pager sin zoom, límites, doble toque.
-- [ ] A3 Bóveda: páginas decodificadas a tamaño completo, más grandes que la caché → inSampleSize correcto + cachés separadas.
-- [ ] A4 Alertas sin scroll: en horizontal/letra grande/teclado los botones quedan fuera → contenido desplazable, botones fijos, imePadding.
-- [ ] A5 Bóveda: la barra «Abierta con la clave de recuperación» tapa la cabecera y tiene poco contraste.
+- [x] A1 Bóveda: el bloqueo por inactividad/segundo plano corta operaciones largas (cifrar, sacar, PDF) → contador de operaciones en curso; `touch()` en el progreso.
+- [x] A2 Bóveda: el visor no deja pasar de página (gestos) ni limita el arrastre → ceder el gesto al pager sin zoom, límites, doble toque.
+- [x] A3 Bóveda: páginas decodificadas a tamaño completo, más grandes que la caché → inSampleSize correcto + cachés separadas.
+- [x] A4 Alertas sin scroll: en horizontal/letra grande/teclado los botones quedan fuera → contenido desplazable, botones fijos, imePadding. — Sin imePadding explícito: el Dialog de Compose ya ajusta su ventana al teclado (decorFitsSystemWindows) y añadirlo duplicaría el margen; el contenido desplazable cubre el caso.
+- [x] A5 Bóveda: la barra «Abierta con la clave de recuperación» tapa la cabecera y tiene poco contraste.
 P1
-- [ ] A6 Inicio: cuadrícula fija de 2 columnas → adaptativa + ancho máximo centrado.
-- [ ] A7 Insets laterales (muesca/barra de navegación en horizontal) en Inicio y Bóveda.
-- [ ] A8 Inicio en horizontal: cabecera compacta, degradado menor.
-- [ ] A9 Eliminar documento con «Deshacer» (snackbar) en vez de borrado inmediato.
-- [ ] A10 Selección múltiple en Inicio: Compartir, Mover a la Bóveda, Eliminar, Seleccionar todo.
-- [ ] A11 Menú ••• sin duplicados (Importar, Bóveda, Foto GPS); icono propio para Álbum; Ordenar.
-- [ ] A12 Recordar vista cuadrícula/lista entre arranques.
-- [ ] A13 Errores en español (nada de `t.message` en bruto); Renombrar y Nueva obra avisan si fallan.
-- [ ] A14 «Mover a la Bóveda» sin Bóveda: tras crearla, completar el traslado.
-- [ ] A15 Tarjetas legibles con TalkBack (título, páginas, fecha).
-- [ ] A16 Recordar el último modo de escaneo al abrir la cámara desde Inicio.
-- [ ] A19 La capa de progreso intercepta el botón atrás.
-- [ ] A20 Escanear dentro de la Bóveda no debe pedir la huella dos veces.
-- [ ] A21 Textos: «PinDesk» (no PixPin), sin jerga «extra REVIEW», marca unificada.
-- [ ] A23 Ajustes sin parpadeo inicial de interruptores.
-- [ ] A24 Ajustes › Escaneo: explicaciones como subtítulo de cada fila, no un párrafo.
-- [ ] A25 Ajustes y Bóveda con ancho máximo en tablets.
-- [ ] A30 Visor de la Bóveda con Compartir y ••• y estado «sin páginas».
-- [ ] A31 Bóveda: cuadrícula adaptativa, accesibilidad, botón ••• de 48 dp.
-- [ ] A36 Componentes con altura fija (buscador, filas de menú) que cortan texto con letra grande.
+- [x] A6 Inicio: cuadrícula fija de 2 columnas → adaptativa + ancho máximo centrado.
+- [x] A7 Insets laterales (muesca/barra de navegación en horizontal) en Inicio y Bóveda.
+- [x] A8 Inicio en horizontal: cabecera compacta, degradado menor.
+- [x] A9 Eliminar documento con «Deshacer» (snackbar) en vez de borrado inmediato.
+- [x] A10 Selección múltiple en Inicio: Compartir, Mover a la Bóveda, Eliminar, Seleccionar todo.
+- [x] A11 Menú ••• sin duplicados (Importar, Bóveda, Foto GPS); icono propio para Álbum; Ordenar.
+- [x] A12 Recordar vista cuadrícula/lista entre arranques.
+- [x] A13 Errores en español (nada de `t.message` en bruto); Renombrar y Nueva obra avisan si fallan.
+- [x] A14 «Mover a la Bóveda» sin Bóveda: tras crearla, completar el traslado.
+- [x] A15 Tarjetas legibles con TalkBack (título, páginas, fecha).
+- [x] A16 Recordar el último modo de escaneo al abrir la cámara desde Inicio.
+- [x] A19 La capa de progreso intercepta el botón atrás.
+- [x] A20 Escanear dentro de la Bóveda no debe pedir la huella dos veces.
+- [x] A21 Textos: «PinDesk» (no PixPin), sin jerga «extra REVIEW», marca unificada.
+- [x] A23 Ajustes sin parpadeo inicial de interruptores.
+- [x] A24 Ajustes › Escaneo: explicaciones como subtítulo de cada fila, no un párrafo.
+- [x] A25 Ajustes y Bóveda con ancho máximo en tablets.
+- [x] A30 Visor de la Bóveda con Compartir y ••• y estado «sin páginas».
+- [x] A31 Bóveda: cuadrícula adaptativa, accesibilidad, botón ••• de 48 dp.
+- [x] A36 Componentes con altura fija (buscador, filas de menú) que cortan texto con letra grande.
 P2
-- [ ] A16b Objetivos táctiles ≥ 48 dp (más, chips, borrar búsqueda, atrás, botones de texto).
-- [ ] A17 Fecha relativa que se actualiza; A18 «Recientes» → «Todos», importación en cola o aviso.
-- [ ] A22 Lista y detalle en pantalla expandida (Ajustes, Bóveda).
-- [ ] A26 Ajustes recuerda el scroll al volver; A27 valores reales en filas (no fijos); A28 sin datos duplicados, licencia legible.
-- [ ] A29 Apariencia: vista previa fiel, accesible; «Negro puro» solo en oscuro.
-- [ ] A32 Bóveda: sin acciones duplicadas; A33 crear Bóveda con botones grandes y clave fuera del estado guardado; A34 Restablecer con autenticación, «Copiar» visible; A35 cajas de texto se reinician.
-- [ ] A38 Doble toque en botones de alerta ejecuta la acción dos veces.
+- [x] A16b Objetivos táctiles ≥ 48 dp (más, chips, borrar búsqueda, atrás, botones de texto).
+- [x] A17 Fecha relativa que se actualiza; A18 «Recientes» → «Todos», importación en cola o aviso.
+- [x] A22 Lista y detalle en pantalla expandida (Ajustes, Bóveda). — HECHO solo en Ajustes (dos paneles ≥ 840 dp). En la Bóveda NO: el visor sigue a pantalla completa a propósito (privacidad: nada descifrado junto a la lista, y menos superficie de fallos).
+- [x] A26 Ajustes recuerda el scroll al volver; A27 valores reales en filas (no fijos); A28 sin datos duplicados, licencia legible.
+- [x] A29 Apariencia: vista previa fiel, accesible; «Negro puro» solo en oscuro.
+- [x] A32 Bóveda: sin acciones duplicadas; A33 crear Bóveda con botones grandes y clave fuera del estado guardado; A34 Restablecer con autenticación, «Copiar» visible; A35 cajas de texto se reinician. — A35 revisado: el estado vive dentro del diálogo y se descarta al cerrarlo; no hacía falta cambio.
+- [x] A38 Doble toque en botones de alerta ejecuta la acción dos veces.
 
 ## B. Escáner, revisión, editor, DNI, álbum, exportar, PDF, algoritmos (`libre-mejora-escaner`)
 P0

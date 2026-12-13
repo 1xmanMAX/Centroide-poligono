@@ -123,7 +123,8 @@ class VaultManager(private val context: Context, private val repo: () -> Documen
         ticker = scope.launch {
             while (isActive && store.isUnlocked) {
                 delay(TICK_MS)
-                if (!authInProgress && !externalPickerOpen) store.lockIfIdle()
+                if (scanInProgress) store.touch()
+                else if (!authInProgress && !externalPickerOpen) store.lockIfIdle()
             }
         }
     }
@@ -137,21 +138,43 @@ class VaultManager(private val context: Context, private val repo: () -> Documen
     /** La app pasó a segundo plano (MainActivity.onStop). */
     fun onAppBackground() {
         if (authInProgress || externalPickerOpen || !store.isUnlocked) return
+        // Con una operación en curso (cifrar, sacar, PDF) el bloqueo se aplaza hasta que termine: VaultStore.lockWhenIdle.
         if (System.currentTimeMillis() < shareGraceUntil) {
             // Compartiendo: la DEK se borra ya, el PDF temporal a los pocos minutos (o al volver a iniciar la app).
-            store.lockKeepingTemp()
+            store.lockWhenIdle(wipeTemp = false)
             scope.launch {
                 delay(SHARE_GRACE_MS)
                 if (!store.isUnlocked) store.wipeTemp()
             }
         } else {
-            store.lock()
+            store.lockWhenIdle()
         }
     }
 
+    /**
+     * Escaneando DENTRO de la Bóveda (cámara → revisión → editor): no se bloquea al salir de sus pantallas ni por
+     * inactividad, para no pedir la huella otra vez al volver. Salir de la app sí la bloquea ([onAppBackground]).
+     */
+    @Volatile var scanInProgress = false
+        set(value) {
+            field = value
+            if (value) store.touch()
+        }
+
     /** Se salió de las pantallas de la Bóveda (navegación dentro de la app). */
     fun onLeftVault() {
-        if (store.config().timeout.lockOnLeave && !authInProgress && !externalPickerOpen) store.lock()
+        if (scanInProgress) return
+        if (store.config().timeout.lockOnLeave && !authInProgress && !externalPickerOpen) store.lockWhenIdle()
+    }
+
+    /** Operación larga con la DEK: no se bloquea a mitad (ni por inactividad, ni al salir de la app); al terminar, sí. */
+    suspend fun <T> busy(block: suspend () -> T): T {
+        store.beginBusy()
+        try {
+            return block()
+        } finally {
+            store.endBusy()
+        }
     }
 
     fun markSharing() {
@@ -169,13 +192,15 @@ class VaultManager(private val context: Context, private val repo: () -> Documen
     /** Documento nuevo para escanear DENTRO de la bóveda (oculto en la lista normal). */
     suspend fun newScanDocument(mode: ScanMode): String = repo().createForVault(mode).id
 
-    suspend fun moveToVault(docId: String): VaultItem = withContext(Dispatchers.IO) { mover.moveToVault(docId) }
+    suspend fun moveToVault(docId: String): VaultItem = busy { withContext(Dispatchers.IO) { mover.moveToVault(docId) } }
 
-    suspend fun importPending(): Int = withContext(Dispatchers.IO) {
-        runCatching { mover.importPending() }.onFailure { Log.w(TAG, "No se pudieron cifrar los escaneos pendientes", it) }.getOrDefault(0)
+    suspend fun importPending(): Int = busy {
+        withContext(Dispatchers.IO) {
+            runCatching { mover.importPending() }.onFailure { Log.w(TAG, "No se pudieron cifrar los escaneos pendientes", it) }.getOrDefault(0)
+        }
     }
 
-    suspend fun restore(itemId: String): String = withContext(Dispatchers.IO) { mover.restore(itemId) }
+    suspend fun restore(itemId: String): String = busy { withContext(Dispatchers.IO) { mover.restore(itemId) } }
 
     /** Adaptador de la lista normal de documentos para [VaultMover]. */
     private inner class RepoSource : VaultDocSource {

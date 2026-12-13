@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -147,6 +148,7 @@ fun BackButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     Row(
         modifier
             .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClickLabel = "Volver a $label", onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -293,8 +295,14 @@ fun FloatingBar(
 
 /** Botón vertical (icono 22 dp + etiqueta 11 sp) para una [FloatingBar] de ancho completo. */
 @Composable
-fun FloatingBarItem(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val ui = MaterialTheme.ui
+fun FloatingBarItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.ui.label,
+) {
     Column(
         modifier
             .widthIn(min = 56.dp)
@@ -306,9 +314,9 @@ fun FloatingBarItem(icon: ImageVector, label: String, onClick: () -> Unit, modif
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = ui.label, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(3.dp))
-        Text(label, color = ui.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
@@ -338,10 +346,11 @@ fun SearchField(
         decorationBox = { inner ->
             Row(
                 Modifier
-                    .height(40.dp)
+                    // mínimo, no fijo: con letra grande el campo crece en vez de cortar el texto
+                    .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(ui.fill)
-                    .padding(start = 12.dp, end = 6.dp),
+                    .padding(start = 12.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(AppIcons.Search, contentDescription = null, tint = ui.secondaryLabel, modifier = Modifier.size(18.dp))
@@ -355,7 +364,7 @@ fun SearchField(
                 if (query.isNotEmpty()) {
                     Box(
                         Modifier
-                            .size(32.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button, onClickLabel = "Borrar búsqueda") { onQueryChange(""); focus.clearFocus() }
                             .semantics { contentDescription = "Borrar búsqueda" },

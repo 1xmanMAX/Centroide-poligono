@@ -78,7 +78,7 @@ fun AiModelsScreen(container: AppContainer, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val manager = container.models
     val settingsFlow = remember(container) { container.settings.settings }
-    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = LatestSettings.orDefault())
     val states by manager.states.collectAsStateWithLifecycle()
     val provisionMessage by container.indraProvisioner.message.collectAsStateWithLifecycle()
     var message by remember { mutableStateOf<String?>(null) }

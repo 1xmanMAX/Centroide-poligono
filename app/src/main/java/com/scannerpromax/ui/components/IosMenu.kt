@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -148,7 +149,7 @@ private fun MenuRow(item: MoreMenuItem, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .heightIn(min = 48.dp)
             .clickable(enabled = item.enabled, role = Role.Button, onClick = onClick)
             .alpha(if (item.enabled) 1f else 0.4f)
             .padding(horizontal = 16.dp),
@@ -158,9 +159,9 @@ private fun MenuRow(item: MoreMenuItem, onClick: () -> Unit) {
             item.label,
             style = MaterialTheme.typography.bodyLarge,
             color = color,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
         )
         if (item.icon != null) {
             Spacer(Modifier.width(12.dp))
