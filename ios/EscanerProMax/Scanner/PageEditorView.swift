@@ -97,7 +97,7 @@ struct PageEditorView: View {
         .avisoFlotante($aviso)
         .sensoryFeedback(.selection, trigger: toque)
         .task { await cargarBase() }
-        .task(id: ScanRender.clave(borrador) + "\(base != nil)") { await renderVista() }
+        .task(id: ScanRender.clave(borrador) + "\(base != nil)|\(basePeq != nil)") { await renderVista() }
         .task(id: claveBase) { await renderPrevias() }
         .task(id: "\(borrador.rotacion)|\(base != nil)") {
             guard let base else { return }
@@ -364,14 +364,33 @@ struct PageEditorView: View {
     }
 
     private func renderVista() async {
-        guard let base else { return }
+        guard let base else {
+            // Mientras llega la base grande, una vista rápida desde la pequeña.
+            guard let peq = basePeq, vista == nil else { return }
+            let p = borrador
+            let dir = store.carpeta(docId)
+            let img = await Task.detached(priority: .userInitiated) {
+                ScanRender.renderizar(base: peq, pagina: p, carpeta: dir, maxLado: 640)
+            }.value
+            if !Task.isCancelled, vista == nil { vista = img }
+            return
+        }
         renderizando = true
         try? await Task.sleep(for: .milliseconds(40))
         guard !Task.isCancelled else { return }
         let p = borrador
         let dir = store.carpeta(docId)
         // Vista rápida a baja resolución y después la definitiva.
-        for lado: CGFloat in (vista == nil ? [640, 1600] : [1600]) {
+        let primera = vista == nil
+        for lado: CGFloat in (primera ? [640, 1600] : [1600]) {
+            if lado > 640 {
+                // La versión definitiva espera a las vistas previas de filtros (Core Image comparte la CPU/GPU).
+                var esperas = 0
+                while previas.count < ScanFilter.allCases.count && esperas < 60 && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    esperas += 1
+                }
+            }
             let img = await Task.detached(priority: .userInitiated) {
                 ScanRender.renderizar(base: base, pagina: p, carpeta: dir, maxLado: lado)
             }.value
@@ -384,22 +403,23 @@ struct PageEditorView: View {
     private func renderPrevias() async {
         guard let base = basePeq else { return }
         let p = borrador
-        let res = await Task.detached(priority: .utility) { () -> [ScanFilter: UIImage] in
-            var p0 = p
-            p0.brillo = 0
-            p0.contraste = 1
-            let geo = ScanFilterEngine.rotar(ScanFilterEngine.recortar(base, p0.recorte), p0.rotacion)
-            // Se materializa una vez a tamaño pequeño: cada filtro trabaja sobre ~240 px, no sobre el original.
-            guard let peqImg = ScanFilterEngine.uiImage(ScanFilterEngine.escalar(geo, maxLado: 240)), let cg = peqImg.cgImage else { return [:] }
-            let peq = CIImage(cgImage: cg)
-            var d: [ScanFilter: UIImage] = [:]
-            for f in ScanFilter.allCases {
-                if Task.isCancelled { break }
-                d[f] = ScanFilterEngine.uiImage(ScanFilterEngine.aplicar(f, a: peq))
-            }
-            return d
+        // Base pequeña materializada una vez: cada filtro trabaja sobre ~220 px, no sobre el original.
+        let peq = await Task.detached(priority: .userInitiated) { () -> CIImage? in
+            let geo = ScanFilterEngine.rotar(ScanFilterEngine.recortar(base, p.recorte), p.rotacion)
+            guard let cg = ScanFilterEngine.uiImage(ScanFilterEngine.escalar(geo, maxLado: 220))?.cgImage else { return nil }
+            return CIImage(cgImage: cg)
         }.value
-        if !Task.isCancelled { previas = res }
+        guard let peq, !Task.isCancelled else { return }
+        // Se muestran según van saliendo; primero el filtro elegido y los visibles.
+        let orden = [p.filtro] + ScanFilter.allCases.filter { $0 != p.filtro }
+        var nuevas: [ScanFilter: UIImage] = [:]
+        for f in orden {
+            let img = await Task.detached(priority: .userInitiated) { ScanFilterEngine.uiImage(ScanFilterEngine.aplicar(f, a: peq)) }.value
+            guard !Task.isCancelled else { return }
+            nuevas[f] = img
+            previas[f] = img
+        }
+        previas = nuevas
     }
 
     private func detectar() async {
