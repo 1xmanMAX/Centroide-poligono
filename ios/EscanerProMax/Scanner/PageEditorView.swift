@@ -35,6 +35,7 @@ struct PageEditorView: View {
     @State private var rehechos: [Pagina] = []
     @State private var herramienta: HerramientaEditor
     @State private var base: CIImage?
+    @State private var basePeq: CIImage?
     @State private var paraRecorte: UIImage?
     @State private var vista: UIImage?
     @State private var previas: [ScanFilter: UIImage] = [:]
@@ -56,7 +57,7 @@ struct PageEditorView: View {
 
     private var horizontal: Bool { hSize == .regular || vSize == .compact }
     private var cambiado: Bool { borrador != inicial }
-    private var claveBase: String { "\(borrador.rotacion)|\(String(describing: borrador.recorte))|\(base != nil)" }
+    private var claveBase: String { "\(borrador.rotacion)|\(String(describing: borrador.recorte))|\(basePeq != nil)" }
 
     var body: some View {
         Group {
@@ -238,23 +239,37 @@ struct PageEditorView: View {
             Text("Arrastra las esquinas hasta los bordes del documento. La perspectiva se corrige al guardar.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .padding(.horizontal)
-            HStack(spacing: 10) {
-                Button {
-                    Task { await detectar() }
-                } label: {
-                    Label(detectando ? "Detectando…" : "Detectar", systemImage: "viewfinder")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(detectando || base == nil)
-                Button { cambiar { $0.recorte = nil } } label: { Label("Sin recorte", systemImage: "arrow.up.left.and.arrow.down.right") }
-                    .buttonStyle(.bordered)
-                Button { cambiar { $0.rotacion = ($0.rotacion + 90) % 360 } } label: { Label("Rotar", systemImage: "rotate.right") }
-                    .buttonStyle(.bordered)
-                    .labelStyle(.iconOnly)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { botonesRecorte(ancho: false) }
+                VStack(spacing: 10) { botonesRecorte(ancho: true) }.padding(.horizontal)
             }
             .controlSize(.regular)
         }
         .padding(.bottom, 6)
+    }
+
+    @ViewBuilder private func botonesRecorte(ancho: Bool) -> some View {
+        Button {
+            Task { await detectar() }
+        } label: {
+            Label(detectando ? "Detectando…" : "Detectar bordes", systemImage: "viewfinder")
+                .lineLimit(1)
+                .frame(maxWidth: ancho ? .infinity : nil)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(detectando || base == nil)
+        Button { cambiar { $0.recorte = nil } } label: {
+            Label("Sin recorte", systemImage: "arrow.up.left.and.arrow.down.right")
+                .lineLimit(1)
+                .frame(maxWidth: ancho ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        Button { cambiar { $0.rotacion = ($0.rotacion + 90) % 360 } } label: {
+            Label("Rotar", systemImage: "rotate.right")
+                .lineLimit(1)
+                .frame(maxWidth: ancho ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
     }
 
     private var ajustes: some View {
@@ -334,6 +349,12 @@ struct PageEditorView: View {
 
     private func cargarBase() async {
         let url = store.urlOriginal(docId, borrador)
+        // Primero una versión pequeña (≈640 px) para las vistas previas de filtros, que así salen al instante.
+        basePeq = await Task.detached(priority: .userInitiated) { () -> CIImage? in
+            guard let ci = ScanFilterEngine.cargar(url),
+                  let cg = ScanFilterEngine.uiImage(ScanFilterEngine.escalar(ci, maxLado: 640))?.cgImage else { return nil }
+            return CIImage(cgImage: cg)
+        }.value
         base = await Task.detached(priority: .userInitiated) { () -> CIImage? in
             // Se materializa reducido para que cada cambio no vuelva a decodificar el original.
             guard let ci = ScanFilterEngine.cargar(url),
@@ -361,7 +382,7 @@ struct PageEditorView: View {
     }
 
     private func renderPrevias() async {
-        guard let base else { return }
+        guard let base = basePeq else { return }
         let p = borrador
         let res = await Task.detached(priority: .utility) { () -> [ScanFilter: UIImage] in
             var p0 = p

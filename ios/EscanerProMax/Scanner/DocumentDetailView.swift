@@ -326,6 +326,7 @@ struct DocumentDetailView: View {
 struct PaginaGrande: View {
     let docId: UUID
     let pagina: Pagina
+    @Environment(\.verticalSizeClass) private var vSize
     @State private var imagen: UIImage?
 
     var body: some View {
@@ -336,9 +337,9 @@ struct PaginaGrande: View {
                     .background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 44)
-                    .padding(.bottom, 20)
+                    .padding(.horizontal, vSize == .compact ? 12 : 20)
+                    .padding(.top, vSize == .compact ? 36 : 44)
+                    .padding(.bottom, vSize == .compact ? 8 : 20)
                     .accessibilityLabel("Página. Mantén pulsado para seleccionar texto")
             } else {
                 ProgressView()

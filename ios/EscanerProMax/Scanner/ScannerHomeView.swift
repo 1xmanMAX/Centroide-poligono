@@ -187,13 +187,13 @@ struct ScannerHomeView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack {
-                    Color(.secondarySystemGroupedBackground)
+                Color(.secondarySystemGroupedBackground)
+                .aspectRatio(0.75, contentMode: .fit)
+                .overlay {
                     if let p = d.paginas.first {
                         PaginaRender(docId: d.id, pagina: p, maxLado: ScanRender.ladoMiniatura, modo: .fill)
                     }
                 }
-                .aspectRatio(0.75, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
