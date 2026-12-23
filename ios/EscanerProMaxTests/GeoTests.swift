@@ -42,13 +42,14 @@ final class GeoTests: XCTestCase {
     }
 
     // MARK: EXIF / GPS
+    // EXIF guarda los minutos con 4 decimales (≈ 0,2 m): tolerancia 3e-6°. El índice conserva la precisión completa.
 
     func testEXIFGPSEscritoYLeido() throws {
         let fecha = Date(timeIntervalSince1970: 1_797_000_000)
         let datos = GeoMetadata.conMetadatos(jpeg(800, 600), gps: lima, fecha: fecha)
         let g = try XCTUnwrap(GeoMetadata.leerGPS(datos))
-        XCTAssertEqual(g.lat, lima.lat, accuracy: 1e-6)
-        XCTAssertEqual(g.lon, lima.lon, accuracy: 1e-6)
+        XCTAssertEqual(g.lat, lima.lat, accuracy: 3e-6)
+        XCTAssertEqual(g.lon, lima.lon, accuracy: 3e-6)
         XCTAssertEqual(g.altitud ?? 0, 154, accuracy: 0.01)
         XCTAssertEqual(g.precision ?? 0, 4, accuracy: 0.01)
         XCTAssertEqual(g.rumbo ?? 0, 90, accuracy: 0.01)
@@ -62,8 +63,8 @@ final class GeoTests: XCTestCase {
         let g0 = DatosGPS(lat: 40.416775, lon: 3.70379, altitud: -5, precision: nil, rumbo: nil)
         let d = GeoMetadata.conMetadatos(jpeg(200, 100), gps: g0, fecha: Date())
         let g = try XCTUnwrap(GeoMetadata.leerGPS(d))
-        XCTAssertEqual(g.lat, 40.416775, accuracy: 1e-6)
-        XCTAssertEqual(g.lon, 3.70379, accuracy: 1e-6)
+        XCTAssertEqual(g.lat, 40.416775, accuracy: 3e-6)
+        XCTAssertEqual(g.lon, 3.70379, accuracy: 3e-6)
         XCTAssertEqual(g.altitud ?? 0, -5, accuracy: 0.01)
     }
 
@@ -235,7 +236,7 @@ final class GeoTests: XCTestCase {
         XCTAssertEqual(ind.proyecto.nombre, "Obra")
         XCTAssertEqual(Set(ind.fotos.map(\.id)), [f1.id, f2.id])
         let rec = try XCTUnwrap(ind.fotos.first { $0.id == f2.id })
-        XCTAssertEqual(rec.lat ?? 0, lima.lat, accuracy: 1e-6, "Se reconstruye desde el EXIF")
+        XCTAssertEqual(rec.lat ?? 0, lima.lat, accuracy: 3e-6, "Se reconstruye desde el EXIF")
         XCTAssertEqual(rec.orientacion, .vertical)
     }
 
