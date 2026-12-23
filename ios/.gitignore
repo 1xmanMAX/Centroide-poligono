@@ -1,0 +1,4 @@
+build/
+EscanerProMax.xcodeproj/
+DerivedData/
+*.xcresult
