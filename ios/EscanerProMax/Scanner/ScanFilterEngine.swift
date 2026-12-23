@@ -1,6 +1,7 @@
 import UIKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
 
 extension ScanFilter {
     var icono: String {
@@ -239,6 +240,27 @@ enum ScanRender {
     }()
 
     static func vaciarMemoria() { memoria.removeAllObjects() }
+
+    /// Un único tamaño para miniaturas (rejilla, tira, exportar): se renderiza una vez y se reutiliza.
+    static let ladoMiniatura: CGFloat = 420
+    /// Tamaño de la página grande en revisión.
+    static let ladoGrande: CGFloat = 1800
+
+    /// Imagen ya renderizada en memoria o en disco, sin renderizar (para mostrar algo al instante).
+    static func enCache(pagina p: Pagina, carpeta: URL, maxLado: CGFloat?) -> UIImage? {
+        let url = urlCache(p, carpeta: carpeta, maxLado: maxLado)
+        if let m = memoria.object(forKey: url.path as NSString) { return m }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: data)
+    }
+
+    /// Tamaño en píxeles del original sin decodificarlo.
+    static func tamanoOriginal(_ url: URL) -> CGSize? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return CGSize(width: w, height: h)
+    }
 
     /// Clave estable de los parámetros que afectan al resultado (FNV-1a de 64 bits).
     static func clave(_ p: Pagina) -> String {

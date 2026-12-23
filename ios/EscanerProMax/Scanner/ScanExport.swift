@@ -269,13 +269,20 @@ enum ScanExport {
         return url
     }
 
-    /// Estimación rápida: comprime la primera página y multiplica por el número de páginas.
+    /// Estimación rápida: comprime la miniatura (ya en caché) con la calidad pedida y la extrapola a la resolución
+    /// final de cada página según el tamaño del original. Sin renderizar a tamaño completo.
     static func estimarPDF(_ doc: Documento, carpeta: URL, calidad: CalidadPDF) async -> Int64 {
         guard let p = doc.paginas.first else { return 0 }
         return await Task.detached(priority: .utility) {
-            guard let img = ScanRender.imagen(pagina: p, carpeta: carpeta, maxLado: calidad.ladoMax),
+            guard let img = ScanRender.imagen(pagina: p, carpeta: carpeta, maxLado: ScanRender.ladoMiniatura),
                   let j = ScanPDF.imagenJPEG(img, calidad: calidad) else { return 0 }
-            return Int64(j.1) * Int64(doc.paginas.count) + 6_000
+            let ladoPeq = max(img.size.width * img.scale, img.size.height * img.scale, 1)
+            let orig = ScanRender.tamanoOriginal(carpeta.appending(path: p.archivo)) ?? CGSize(width: ladoPeq, height: ladoPeq)
+            let ladoOrig = max(orig.width, orig.height, ladoPeq)
+            let ladoFinal = min(calidad.ladoMax ?? ladoOrig, ladoOrig)
+            let factor = pow(ladoFinal / ladoPeq, 2) * 0.7    // el JPEG crece algo menos que el número de píxeles
+            let porPagina = Double(j.1) * Double(max(factor, 1))
+            return Int64(porPagina * Double(doc.paginas.count)) + 6_000
         }.value
     }
 

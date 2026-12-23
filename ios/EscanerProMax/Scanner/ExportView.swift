@@ -84,7 +84,7 @@ struct ExportView: View {
                             .rotationEffect(.degrees(4))
                             .padding(6)
                     }
-                    PaginaRender(docId: docId, pagina: p, maxLado: 600, modo: .fit)
+                    PaginaRender(docId: docId, pagina: p, maxLado: ScanRender.ladoMiniatura, modo: .fit)
                         .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)

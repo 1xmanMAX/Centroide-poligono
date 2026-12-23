@@ -13,7 +13,7 @@ enum RutaEscaner: Hashable {
 struct PaginaRender: View {
     let docId: UUID
     let pagina: Pagina
-    var maxLado: CGFloat = 480
+    var maxLado: CGFloat = ScanRender.ladoMiniatura
     var modo: ContentMode = .fit
     @State private var imagen: UIImage?
 
@@ -43,7 +43,7 @@ struct MiniaturaPagina: View {
     var numero: Int?
 
     var body: some View {
-        PaginaRender(docId: docId, pagina: pagina, maxLado: 240, modo: .fill)
+        PaginaRender(docId: docId, pagina: pagina, maxLado: ScanRender.ladoMiniatura, modo: .fill)
             .frame(width: ancho, height: ancho * 1.36)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {

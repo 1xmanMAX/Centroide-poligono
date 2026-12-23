@@ -190,7 +190,7 @@ struct ScannerHomeView: View {
                 ZStack {
                     Color(.secondarySystemGroupedBackground)
                     if let p = d.paginas.first {
-                        PaginaRender(docId: d.id, pagina: p, maxLado: 420, modo: .fill)
+                        PaginaRender(docId: d.id, pagina: p, maxLado: ScanRender.ladoMiniatura, modo: .fill)
                     }
                 }
                 .aspectRatio(0.75, contentMode: .fit)
@@ -493,6 +493,17 @@ enum ScannerDemo {
             factura.favorito = true
             factura.etiquetas = ["Factura", "Hogar"]
             s.actualizar(factura)
+
+            // Pre-render de lo que se ve en las capturas (el simulador del CI renderiza Core Image por CPU, lento).
+            for d in s.documentos {
+                let dir = s.carpeta(d.id)
+                for p in (d.id == contrato.id ? d.paginas : Array(d.paginas.prefix(1))) {
+                    _ = ScanRender.imagen(pagina: p, carpeta: dir, maxLado: ScanRender.ladoMiniatura)
+                }
+            }
+            if Demo.pantalla == "docs.detalle", let p = s.documento(contrato.id)?.paginas.first {
+                _ = ScanRender.imagen(pagina: p, carpeta: s.carpeta(contrato.id), maxLado: ScanRender.ladoGrande)
+            }
         }
     }
 

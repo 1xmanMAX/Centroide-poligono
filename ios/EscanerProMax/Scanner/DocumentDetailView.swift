@@ -346,7 +346,11 @@ struct PaginaGrande: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: ScanRender.clave(pagina)) {
-            imagen = await ScanRender.imagenAsync(pagina: pagina, carpeta: DocumentStore.shared.carpeta(docId), maxLado: 2200)
+            // Primero la miniatura (normalmente ya en caché) y luego la versión grande.
+            let dir = DocumentStore.shared.carpeta(docId)
+            if let g = ScanRender.enCache(pagina: pagina, carpeta: dir, maxLado: ScanRender.ladoGrande) { imagen = g; return }
+            if imagen == nil { imagen = await ScanRender.imagenAsync(pagina: pagina, carpeta: dir, maxLado: ScanRender.ladoMiniatura) }
+            if let g = await ScanRender.imagenAsync(pagina: pagina, carpeta: dir, maxLado: ScanRender.ladoGrande), !Task.isCancelled { imagen = g }
         }
     }
 }

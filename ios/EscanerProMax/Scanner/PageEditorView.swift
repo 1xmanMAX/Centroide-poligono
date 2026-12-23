@@ -242,11 +242,11 @@ struct PageEditorView: View {
                 Button {
                     Task { await detectar() }
                 } label: {
-                    Label(detectando ? "Detectando…" : "Detectar bordes", systemImage: "viewfinder")
+                    Label(detectando ? "Detectando…" : "Detectar", systemImage: "viewfinder")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(detectando || base == nil)
-                Button { cambiar { $0.recorte = nil } } label: { Label("Página completa", systemImage: "arrow.up.left.and.arrow.down.right") }
+                Button { cambiar { $0.recorte = nil } } label: { Label("Sin recorte", systemImage: "arrow.up.left.and.arrow.down.right") }
                     .buttonStyle(.bordered)
                 Button { cambiar { $0.rotacion = ($0.rotacion + 90) % 360 } } label: { Label("Rotar", systemImage: "rotate.right") }
                     .buttonStyle(.bordered)
@@ -334,10 +334,12 @@ struct PageEditorView: View {
 
     private func cargarBase() async {
         let url = store.urlOriginal(docId, borrador)
-        base = await Task.detached(priority: .userInitiated) {
-            ScanFilterEngine.cargar(url).map { ScanFilterEngine.escalar($0, maxLado: 1800) }
+        base = await Task.detached(priority: .userInitiated) { () -> CIImage? in
+            // Se materializa reducido para que cada cambio no vuelva a decodificar el original.
+            guard let ci = ScanFilterEngine.cargar(url),
+                  let cg = ScanFilterEngine.uiImage(ScanFilterEngine.escalar(ci, maxLado: 1800))?.cgImage else { return nil }
+            return CIImage(cgImage: cg)
         }.value
-        if Demo.es("docs.editor") || Demo.es("docs.filtros") { return }
     }
 
     private func renderVista() async {
@@ -347,11 +349,14 @@ struct PageEditorView: View {
         guard !Task.isCancelled else { return }
         let p = borrador
         let dir = store.carpeta(docId)
-        let img = await Task.detached(priority: .userInitiated) {
-            ScanRender.renderizar(base: base, pagina: p, carpeta: dir, maxLado: 1600)
-        }.value
-        guard !Task.isCancelled else { return }
-        vista = img
+        // Vista rápida a baja resolución y después la definitiva.
+        for lado: CGFloat in (vista == nil ? [640, 1600] : [1600]) {
+            let img = await Task.detached(priority: .userInitiated) {
+                ScanRender.renderizar(base: base, pagina: p, carpeta: dir, maxLado: lado)
+            }.value
+            guard !Task.isCancelled else { return }
+            vista = img
+        }
         renderizando = false
     }
 
@@ -363,7 +368,9 @@ struct PageEditorView: View {
             p0.brillo = 0
             p0.contraste = 1
             let geo = ScanFilterEngine.rotar(ScanFilterEngine.recortar(base, p0.recorte), p0.rotacion)
-            let peq = ScanFilterEngine.escalar(geo, maxLado: 240)
+            // Se materializa una vez a tamaño pequeño: cada filtro trabaja sobre ~240 px, no sobre el original.
+            guard let peqImg = ScanFilterEngine.uiImage(ScanFilterEngine.escalar(geo, maxLado: 240)), let cg = peqImg.cgImage else { return [:] }
+            let peq = CIImage(cgImage: cg)
             var d: [ScanFilter: UIImage] = [:]
             for f in ScanFilter.allCases {
                 if Task.isCancelled { break }
