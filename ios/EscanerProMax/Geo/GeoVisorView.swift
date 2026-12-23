@@ -361,7 +361,7 @@ struct GeoDetallesFoto: View {
             tarjeta("Ubicación", icono: "location") {
                 Map(initialPosition: .region(MKCoordinateRegion(center: coord, latitudinalMeters: 350, longitudinalMeters: 350)),
                     interactionModes: []) {
-                    Marker("", systemImage: "camera.fill", coordinate: coord).tint(.accentColor)
+                    Marker("", systemImage: "camera.fill", coordinate: coord).tint(Color.accentColor)
                 }
                 .id(foto.id)
                 .frame(height: 150)
