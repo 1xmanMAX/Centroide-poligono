@@ -38,7 +38,7 @@ enum GeoMapas {
         formato.opaque = true
         return UIGraphicsImageRenderer(size: op.size, format: formato).pngData { _ in
             snap.image.draw(at: .zero)
-            GeoSello.dibujarChincheta(en: snap.point(for: centro), escala: 1, rumbo: rumbo)
+            GeoSello.dibujarChincheta(en: snap.point(for: centro), escala: 1.6, rumbo: rumbo)
         }
     }
 

@@ -414,7 +414,7 @@ enum GeoSello {
                 h.lineWidth = i == 2 ? 24 : 12
                 h.stroke()
             }
-            dibujarChincheta(en: CGPoint(x: t.width / 2, y: t.height / 2), escala: 2, rumbo: rumbo)
+            dibujarChincheta(en: CGPoint(x: t.width / 2, y: t.height / 2), escala: 3.2, rumbo: rumbo)
         }
     }
 
