@@ -195,24 +195,24 @@ struct GeoTarjetaProyecto: View {
                         .symbolRenderingMode(.hierarchical)
                 }
             case 1, 2:
-                GeoMiniatura(url: urls[0], lado: 520)
+                GeoMiniatura(url: urls[0], lado: 520, foto: fotos[0])
             case 3:
                 HStack(spacing: h) {
-                    GeoMiniatura(url: urls[0], lado: 420).frame(width: (geo.size.width - h) * 0.62)
+                    GeoMiniatura(url: urls[0], lado: 420, foto: fotos[0]).frame(width: (geo.size.width - h) * 0.62)
                     VStack(spacing: h) {
-                        GeoMiniatura(url: urls[1], lado: 260)
-                        GeoMiniatura(url: urls[2], lado: 260)
+                        GeoMiniatura(url: urls[1], lado: 260, foto: fotos[1])
+                        GeoMiniatura(url: urls[2], lado: 260, foto: fotos[2])
                     }
                 }
             default:
                 VStack(spacing: h) {
                     HStack(spacing: h) {
-                        GeoMiniatura(url: urls[0], lado: 300)
-                        GeoMiniatura(url: urls[1], lado: 300)
+                        GeoMiniatura(url: urls[0], lado: 300, foto: fotos[0])
+                        GeoMiniatura(url: urls[1], lado: 300, foto: fotos[1])
                     }
                     HStack(spacing: h) {
-                        GeoMiniatura(url: urls[2], lado: 300)
-                        GeoMiniatura(url: urls[3], lado: 300)
+                        GeoMiniatura(url: urls[2], lado: 300, foto: fotos[2])
+                        GeoMiniatura(url: urls[3], lado: 300, foto: fotos[3])
                     }
                 }
             }

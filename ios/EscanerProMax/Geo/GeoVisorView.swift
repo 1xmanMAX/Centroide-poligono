@@ -16,6 +16,9 @@ struct GeoVisorView: View {
     @State private var compartir: URLsCompartidas?
     @State private var borrar = false
     @State private var preparando = false
+    /// Ver el original sin sello (el sello nunca se graba en el original).
+    @State private var verOriginal = false
+    @AppStorage(Pref.geoSello) private var sello = true
 
     init(proyecto: UUID, fotos: [UUID], inicial: UUID) {
         self.proyecto = proyecto
@@ -71,7 +74,8 @@ struct GeoVisorView: View {
     private var paginas: some View {
         TabView(selection: $actual) {
             ForEach(lista) { f in
-                GeoFotoZoom(url: store.url(f, proyecto: proyecto), recorte: f.recorte)
+                GeoFotoZoom(url: store.url(f, proyecto: proyecto), recorte: f.recorte,
+                            foto: verOriginal || !sello ? nil : f, version: store.versionSello)
                     .tag(f.id)
                     .ignoresSafeArea(edges: detalles ? [] : .all)
             }
@@ -121,6 +125,12 @@ struct GeoVisorView: View {
                 }
             }
             Spacer()
+            if sello {
+                Button { verOriginal.toggle() } label: {
+                    Image(systemName: verOriginal ? "seal" : "seal.fill").font(.headline).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(verOriginal ? "Ver con la referencia" : "Ver original sin sello")
+            }
             Button { Task { await compartirActual() } } label: {
                 Image(systemName: "square.and.arrow.up").font(.headline).frame(width: 44, height: 44)
             }
@@ -172,6 +182,10 @@ struct GeoVisorView: View {
 struct GeoFotoZoom: View {
     let url: URL
     let recorte: RecorteGeo
+    /// Si se da, se muestra la versión sellada (en caché) de esta foto.
+    var foto: FotoGeo? = nil
+    var version = 0
+    private struct Clave: Equatable { let url: URL; let recorte: RecorteGeo; let foto: FotoGeo?; let version: Int }
     @State private var imagen: UIImage?
     @State private var zoom: CGFloat = 1
     @State private var zoomBase: CGFloat = 1
@@ -217,10 +231,19 @@ struct GeoFotoZoom: View {
             }
         }
         .clipped()
-        .task(id: "\(url.path)|\(recorte.x)|\(recorte.y)|\(recorte.ancho)|\(recorte.alto)") {
+        .task(id: Clave(url: url, recorte: recorte, foto: foto, version: version)) {
             let u = url, r = recorte
             let lado = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 1.5
-            let cg = await Task.detached(priority: .userInitiated) { GeoImagen.recortada(u, recorte: r, ladoLargo: lado) }.value
+            var sellada: URL?
+            if let foto {
+                let d = await GeoSellado.shared.url(foto, original: u)
+                if d != u { sellada = d }
+            }
+            let s = sellada
+            let cg = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                if let s, let img = GeoImagen.cargar(s, maximo: lado) { return img }
+                return GeoImagen.recortada(u, recorte: r, ladoLargo: lado)
+            }.value
             imagen = cg.map { UIImage(cgImage: $0) }
         }
     }

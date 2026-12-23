@@ -112,7 +112,7 @@ struct GeoExportarView: View {
             }
             HStack(spacing: 10) {
                 ForEach(Array(fotos.suffix(5).enumerated()), id: \.offset) { _, f in
-                    GeoMiniatura(url: store.url(f, proyecto: proyecto), lado: 160)
+                    GeoMiniatura(url: store.url(f, proyecto: proyecto), lado: 160, foto: sello ? f : nil)
                         .frame(width: 46, height: 46)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
@@ -171,7 +171,7 @@ struct GeoExportarView: View {
                 Toggle(isOn: $sello) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Sello sobre la foto")
-                        Text("Fecha y hora, coordenadas, dirección y descripción").font(.caption).foregroundStyle(.secondary)
+                        Text("Fecha y hora, lugar, minimapa, coordenadas, UTM y logos").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if formato != .pdf {

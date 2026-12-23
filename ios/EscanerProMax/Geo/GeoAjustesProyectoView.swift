@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 /// Ajustes del proyecto: nombre, etiquetas (renombrar, archivar, restaurar) y borrar.
 struct GeoAjustesProyectoView: View {
@@ -13,6 +15,11 @@ struct GeoAjustesProyectoView: View {
     @State private var renombrando: String?
     @State private var textoRenombrar = ""
     @State private var confirmarBorrado = false
+    @AppStorage(Pref.geoSello) private var sello = true
+    @State private var tipoLogo: TipoLogo = .obra
+    @State private var elegirFoto = false
+    @State private var elegirArchivo = false
+    @State private var itemLogo: PhotosPickerItem?
 
     private var ind: IndiceGeo? { store.indice(proyecto) }
 
@@ -22,6 +29,16 @@ struct GeoAjustesProyectoView: View {
                 Section("Nombre") {
                     TextField("Nombre del proyecto", text: $nombre)
                         .onSubmit { store.renombrar(proyecto, a: nombre) }
+                }
+                Section {
+                    Toggle("Referencia sobre la foto", isOn: $sello)
+                    ForEach(TipoLogo.allCases) { t in
+                        GeoFilaLogo(proyecto: proyecto, tipo: t,
+                                    alElegirFoto: { tipoLogo = t; elegirFoto = true },
+                                    alElegirArchivo: { tipoLogo = t; elegirArchivo = true })
+                    }
+                } header: { Text("Sello de las fotos") } footer: {
+                    Text("Al procesar cada foto se le añade la fecha y hora, el lugar, un minimapa, las coordenadas y UTM (WGS84), y los logos si los eliges. El original se guarda siempre sin sello.")
                 }
                 Section {
                     ForEach(ind?.proyecto.etiquetas ?? [], id: \.self) { e in
@@ -90,6 +107,21 @@ struct GeoAjustesProyectoView: View {
                 }
             }
             .onAppear { nombre = ind?.proyecto.nombre ?? "" }
+            .photosPicker(isPresented: $elegirFoto, selection: $itemLogo, matching: .images)
+            .fileImporter(isPresented: $elegirArchivo, allowedContentTypes: [.image]) { r in
+                guard case .success(let u) = r else { return }
+                let acceso = u.startAccessingSecurityScopedResource()
+                defer { if acceso { u.stopAccessingSecurityScopedResource() } }
+                if let d = try? Data(contentsOf: u) { store.guardarLogo(d, tipo: tipoLogo, proyecto: proyecto) }
+            }
+            .onChange(of: itemLogo) { _, nuevo in
+                guard let nuevo else { return }
+                let t = tipoLogo
+                Task {
+                    if let d = try? await nuevo.loadTransferable(type: Data.self) { store.guardarLogo(d, tipo: t, proyecto: proyecto) }
+                    itemLogo = nil
+                }
+            }
             .alert("Renombrar etiqueta", isPresented: Binding(get: { renombrando != nil }, set: { if !$0 { renombrando = nil } })) {
                 TextField("Una palabra", text: $textoRenombrar).textInputAutocapitalization(.never)
                 Button("Cancelar", role: .cancel) {}
@@ -107,5 +139,46 @@ struct GeoAjustesProyectoView: View {
 
     private func crear() {
         if store.crearEtiqueta(nueva, en: proyecto) != nil { nueva = "" }
+    }
+}
+
+/// Fila de un logo del sello del proyecto (elegir de Fotos o Archivos, cambiar o quitar).
+struct GeoFilaLogo: View {
+    let proyecto: UUID
+    let tipo: TipoLogo
+    var alElegirFoto: () -> Void
+    var alElegirArchivo: () -> Void
+    @ObservedObject private var store = GeoStore.shared
+    @State private var imagen: UIImage?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(.tertiarySystemFill))
+                if let imagen {
+                    Image(uiImage: imagen).resizable().scaledToFit().padding(4)
+                } else {
+                    Image(systemName: tipo == .obra ? "building.2" : "building.columns").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 52, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tipo.titulo)
+                Text(imagen == nil ? "Opcional" : "Arriba a la derecha de la foto").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                Button(action: alElegirFoto) { Label("Elegir de Fotos", systemImage: "photo.on.rectangle") }
+                Button(action: alElegirArchivo) { Label("Elegir de Archivos", systemImage: "folder") }
+                if imagen != nil {
+                    Button(role: .destructive) { store.quitarLogo(tipo, proyecto: proyecto) } label: { Label("Quitar", systemImage: "trash") }
+                }
+            } label: {
+                Text(imagen == nil ? "Elegir" : "Cambiar")
+            }
+        }
+        .task(id: store.versionSello) {
+            imagen = store.urlLogo(tipo, proyecto: proyecto).flatMap { UIImage(contentsOfFile: $0.path) }
+        }
     }
 }

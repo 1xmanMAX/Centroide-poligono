@@ -48,9 +48,28 @@ enum GeoDemo {
                 f.direccion = gps == nil ? nil : p.dir
                 f.etiqueta = p.etiqueta
                 f.descripcion = p.desc
+                if let g = gps, let png = GeoSello.mapaSintetico(semilla: semilla, rumbo: g.rumbo) {
+                    let u = GeoSello.urlMapa(dir: dir, foto: fid)
+                    _ = FileStore.dir(u.deletingLastPathComponent())
+                    try? png.write(to: u, options: .atomic)
+                }
                 ind.fotos.append(f)
             }
+            // Logos sintéticos (formas y letras, ninguna marca real) en el proyecto principal.
+            if n == 0 {
+                _ = FileStore.dir(dir.appending(path: "logos"))
+                if let o = GeoSello.logoSintetico("AC", color: UIColor(red: 0.95, green: 0.55, blue: 0.1, alpha: 1), circular: false) {
+                    try? o.write(to: GeoSello.urlLogo(dir: dir, tipo: .obra), options: .atomic)
+                }
+                if let e = GeoSello.logoSintetico("MD", color: UIColor(red: 0.1, green: 0.35, blue: 0.7, alpha: 1), circular: true) {
+                    try? e.write(to: GeoSello.urlLogo(dir: dir, tipo: .entidad), options: .atomic)
+                }
+            }
             try? GeoArchivo.guardar(ind, en: dir)
+            // Versiones selladas listas antes de la primera pantalla (las capturas no esperan a generarlas).
+            for f in ind.fotos {
+                _ = GeoSello.derivado(f, original: GeoArchivo.carpetaFotos(dir).appending(path: f.archivo))
+            }
         }
     }
 

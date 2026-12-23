@@ -158,6 +158,7 @@ struct GeoProyectoView: View {
             if abrirCamara || Demo.es("geo.camara") { camara = true }
             if Demo.es("geo.visor"), let f = todas.first(where: { $0.descripcion.contains("Buzón") }) ?? todas.first { visor = IdFoto(id: f.id) }
             if Demo.es("geo.exportar") { exportar = PedidoExport(seleccion: []) }
+            await GeoMapas.completar(id)
             await store.completarDirecciones(id)
         }
     }
@@ -251,7 +252,7 @@ struct GeoProyectoView: View {
         let marcada = seleccion.contains(f.id)
         return Color.clear
             .aspectRatio(1, contentMode: .fit)
-            .overlay { GeoMiniatura(url: store.url(f, proyecto: id), lado: columnas <= 3 ? 600 : 420) }
+            .overlay { GeoMiniatura(url: store.url(f, proyecto: id), lado: columnas <= 3 ? 600 : 420, foto: f) }
             .clipped()
             .overlay(alignment: .bottomLeading) {
                 if !f.tieneGPS {
