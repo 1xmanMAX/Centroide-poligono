@@ -11,30 +11,36 @@ final class CapturasUITests: XCTestCase {
 
     override func setUp() { continueAfterFailure = true }
 
+    /// En oscuro solo unas pocas pantallas clave (cada lanzamiento cuesta ~10 s en CI).
+    static let oscuras = ["docs", "docs.editor", "geo.proyecto", "geo.visor", "boveda.abierta", "ajustes.apariencia"]
+
     func testCapturas() {
         let env = ProcessInfo.processInfo.environment
         let pantallas = (env["CAPTURAS"].map { $0.split(separator: ",").map(String.init) }) ?? Self.porDefecto
-        let esquemas = ["-claro", "-oscuro"]
         let dispositivo = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-        for esquema in esquemas {
-            for p in pantallas {
-                for orientacion in [UIDeviceOrientation.portrait, .landscapeLeft] {
-                    // En oscuro solo la vertical, para no duplicar demasiado.
-                    if esquema == "-oscuro" && orientacion != .portrait { continue }
-                    XCUIDevice.shared.orientation = orientacion
-                    let app = XCUIApplication()
-                    app.launchArguments = ["-demo", "-pantalla", p, esquema]
-                    app.launch()
-                    sleep(3)
-                    let shot = XCUIScreen.main.screenshot()
-                    let att = XCTAttachment(screenshot: shot)
-                    att.name = "\(dispositivo)_\(p)_\(orientacion == .portrait ? "v" : "h")_\(esquema.dropFirst())"
-                    att.lifetime = .keepAlways
-                    add(att)
-                    app.terminate()
-                }
+        var tareas = pantallas.map { ($0, "claro") }
+        tareas += Self.oscuras.filter(pantallas.contains).map { ($0, "oscuro") }
+        for (p, esquema) in tareas {
+            XCUIDevice.shared.orientation = .portrait
+            let app = XCUIApplication()
+            app.launchArguments = ["-demo", "-pantalla", p, "-" + esquema]
+            app.launch()
+            sleep(2)
+            guardar("\(dispositivo)_\(p)_v_\(esquema)")
+            if esquema == "claro" {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                sleep(2)
+                guardar("\(dispositivo)_\(p)_h_\(esquema)")
             }
+            app.terminate()
         }
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func guardar(_ nombre: String) {
+        let att = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        att.name = nombre
+        att.lifetime = .keepAlways
+        add(att)
     }
 }
