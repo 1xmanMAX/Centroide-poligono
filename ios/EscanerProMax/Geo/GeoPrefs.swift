@@ -20,7 +20,7 @@ enum GeoExportQuality: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var nombre: String {
         switch self {
-        case .hd: "HD (como Telegram)"
+        case .hd: "HD"
         case .maxima: "Original"
         case .ligera: "Ligera"
         }
