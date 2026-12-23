@@ -50,7 +50,7 @@ struct GeoMapaView: View {
     private var nombre: String { store.indice(proyecto)?.proyecto.nombre ?? "Proyecto" }
 
     var body: some View {
-        let grupos = GeoAgrupar.grupos(fotos, celda: span / 7)
+        let grupos = GeoAgrupar.grupos(fotos, celda: span / 5)
         Map(position: $posicion) {
             ForEach(grupos) { g in
                 Annotation("", coordinate: g.coordenada, anchor: .bottom) {
@@ -59,7 +59,8 @@ struct GeoMapaView: View {
             }
             UserAnnotation()
         }
-        .mapStyle(estilo == 0 ? .standard(elevation: .realistic) : .hybrid(elevation: .realistic))
+        .mapStyle(estilo == 0 ? .standard(elevation: .realistic, pointsOfInterest: .excludingAll)
+                               : .hybrid(elevation: .realistic, pointsOfInterest: .excludingAll))
         .mapControls {
             MapCompass()
             MapScaleView()
