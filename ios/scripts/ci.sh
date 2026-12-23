@@ -50,7 +50,7 @@ for m in glob.glob(os.path.join(base,'raw-*','manifest.json')):
         for a in test.get('attachments',[]):
             n=a.get('suggestedHumanReadableName') or a['exportedFileName']
             n=re.sub(r'\.(png|jpe?g|heic)$','',n,flags=re.I)
-            n=re.sub(r'_\d+_[0-9A-Fa-f-]{36}$','',n)
+            n=re.sub(r'_\d+_[0-9A-Fa-f-]{36}','',n)
             shutil.copy(os.path.join(raw,a['exportedFileName']), os.path.join(base, n+'.png'))
 PY
   ls "$OUT/capturas" | head -100
