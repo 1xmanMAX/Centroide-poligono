@@ -129,26 +129,6 @@ final class GeoTests: XCTestCase {
         XCTAssertEqual(GeoFormato.decimal(-12.046374, -77.042793), "-12.046374, -77.042793")
     }
 
-    func testTextoDelSello() {
-        var f = FotoGeo(archivo: "a.jpg", fechaCaptura: Date())
-        f.lat = -12.046374; f.lon = -77.042793; f.precision = 4.2
-        f.direccion = "Av. Central 1234, Lima"
-        f.descripcion = "Excavación tramo A"
-        let l = GeoFormato.lineasSello(f)
-        XCTAssertEqual(l.count, 4)
-        XCTAssertEqual(l[0], GeoFormato.fechaHora(f.fecha))
-        XCTAssertTrue(l[1].contains("-12.046374, -77.042793"))
-        XCTAssertTrue(l[1].contains("12°02'46.9\"S"))
-        XCTAssertTrue(l[1].contains("±4 m"))
-        XCTAssertEqual(l[2], "Av. Central 1234, Lima")
-        XCTAssertEqual(l[3], "Excavación tramo A")
-
-        var sin = FotoGeo(archivo: "b.jpg", fechaCaptura: Date())
-        sin.fechaEditada = Date(timeIntervalSince1970: 0)
-        let ls = GeoFormato.lineasSello(sin)
-        XCTAssertEqual(ls, [GeoFormato.fechaHora(Date(timeIntervalSince1970: 0)), "Sin ubicación GPS"], "Usa la fecha editada")
-    }
-
     func testEtiquetasDeUnaPalabra() {
         XCTAssertEqual(EtiquetaGeo.normalizar("  Nivelación final "), "nivelación")
         XCTAssertEqual(EtiquetaGeo.normalizar("#Drenaje!"), "drenaje")

@@ -231,20 +231,4 @@ enum GeoFormato {
         f.formatOptions = [.withInternetDateTime]
         return f.string(from: d)
     }
-
-    /// Líneas del sello que se dibuja sobre la foto exportada.
-    static func lineasSello(_ f: FotoGeo) -> [String] {
-        var l = [fechaHora(f.fecha)]
-        if f.tieneGPS, let lat = f.lat, let lon = f.lon {
-            var c = "\(decimal(lat, lon))  ·  \(gms(lat, lon))"
-            if let p = f.precision, p > 0 { c += "  ±\(Int(p.rounded())) m" }
-            l.append(c)
-        } else {
-            l.append("Sin ubicación GPS")
-        }
-        if let d = f.direccion, !d.isEmpty { l.append(d) }
-        let desc = f.descripcion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !desc.isEmpty { l.append(desc) }
-        return l
-    }
 }

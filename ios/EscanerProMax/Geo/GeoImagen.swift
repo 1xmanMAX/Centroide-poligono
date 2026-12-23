@@ -57,53 +57,12 @@ enum GeoImagen {
         return ui.cgImage
     }
 
-    /// Dibuja el sello (fecha/hora, coordenadas, dirección, descripción) abajo a la izquierda.
-    static func dibujarSello(_ lineas: [String], en ctx: CGContext, tamano: CGSize) {
-        guard !lineas.isEmpty else { return }
-        let base = min(tamano.width, tamano.height)
-        let cuerpo = max(12, base * 0.030)
-        let margen = base * 0.03
-        let anchoMax = tamano.width - margen * 4
-        let sombra = NSShadow()
-        sombra.shadowColor = UIColor.black.withAlphaComponent(0.6)
-        sombra.shadowBlurRadius = cuerpo * 0.2
-        sombra.shadowOffset = .zero
-        let parrafo = NSMutableParagraphStyle()
-        parrafo.lineBreakMode = .byWordWrapping
-        var textos: [NSAttributedString] = []
-        for (i, l) in lineas.enumerated() {
-            let fuente = i == 0 ? UIFont.systemFont(ofSize: cuerpo * 1.25, weight: .bold) : UIFont.systemFont(ofSize: cuerpo, weight: .semibold)
-            textos.append(NSAttributedString(string: l, attributes: [
-                .font: fuente, .foregroundColor: UIColor.white, .shadow: sombra, .paragraphStyle: parrafo,
-            ]))
-        }
-        let medidas = textos.map { $0.boundingRect(with: CGSize(width: anchoMax, height: .greatestFiniteMagnitude),
-                                                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).integral }
-        let alto = medidas.reduce(0) { $0 + $1.height } + cuerpo * 0.25 * CGFloat(max(0, textos.count - 1))
-        let ancho = medidas.map(\.width).max() ?? 0
-        let caja = CGRect(x: margen, y: tamano.height - margen - alto - margen, width: ancho + margen * 2, height: alto + margen)
-        UIGraphicsPushContext(ctx)
-        let fondo = UIBezierPath(roundedRect: caja, cornerRadius: cuerpo * 0.6)
-        UIColor.black.withAlphaComponent(0.45).setFill()
-        fondo.fill()
-        var y = caja.minY + margen / 2
-        for (t, m) in zip(textos, medidas) {
-            t.draw(with: CGRect(x: caja.minX + margen, y: y, width: anchoMax, height: m.height),
-                   options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-            y += m.height + cuerpo * 0.25
-        }
-        UIGraphicsPopContext()
-    }
-
     /// JPG listo para salir del dispositivo: recorte + sello opcional + compresión elegida, con EXIF/GPS.
     static func exportar(_ url: URL, foto: FotoGeo, calidad: GeoExportQuality, sello: Bool) -> Data? {
         let p = calidad.parametros
         guard var img = recortada(url, recorte: foto.recorte, ladoLargo: p.ladoLargo) else { return nil }
         if sello {
-            let lineas = GeoFormato.lineasSello(foto)
-            img = redibujar(img, tamano: CGSize(width: img.width, height: img.height)) { ctx, t in
-                dibujarSello(lineas, en: ctx, tamano: t)
-            } ?? img
+            img = GeoSello.dibujar(sobre: img, foto: foto, recursos: GeoSello.recursos(original: url, foto: foto)) ?? img
         }
         let gps = foto.tieneGPS ? DatosGPS(lat: foto.lat!, lon: foto.lon!, altitud: foto.altitud, precision: foto.precision, rumbo: foto.rumbo) : nil
         return GeoMetadata.codificar(img, calidad: p.calidad, gps: gps, fecha: foto.fecha,
@@ -130,22 +89,37 @@ actor GeoMiniaturas {
     func olvidar(_ url: URL) {
         cache.removeAllObjects()
     }
+
+    func olvidar() {
+        cache.removeAllObjects()
+    }
 }
 
 struct GeoMiniatura: View {
     let url: URL
     var lado: CGFloat = 360
+    /// Si se da la foto, se muestra su versión con el sello (si está activo).
+    var foto: FotoGeo? = nil
     @State private var imagen: UIImage?
+    @ObservedObject private var store = GeoStore.shared
+    @AppStorage(Pref.geoSello) private var sello = true
+
+    private struct Clave: Equatable { let url: URL; let foto: FotoGeo?; let version: Int; let sello: Bool }
 
     var body: some View {
         Rectangle()
             .fill(Color(.tertiarySystemFill))
-            .overlay {
+            // La versión sellada se alinea abajo a la izquierda para que el sello se vea en el cuadrado.
+            .overlay(alignment: foto == nil ? .center : .bottomLeading) {
                 if let imagen {
                     Image(uiImage: imagen).resizable().scaledToFill()
                 }
             }
             .clipped()
-            .task(id: url) { imagen = await GeoMiniaturas.shared.miniatura(url, lado: lado) }
+            .task(id: Clave(url: url, foto: foto, version: store.versionSello, sello: sello)) {
+                var u = url
+                if let foto { u = await GeoSellado.shared.url(foto, original: url) }
+                imagen = await GeoMiniaturas.shared.miniatura(u, lado: lado)
+            }
     }
 }

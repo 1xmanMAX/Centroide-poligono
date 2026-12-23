@@ -101,6 +101,8 @@ final class GeoStore: ObservableObject {
     static let shared = GeoStore()
 
     @Published private(set) var indices: [IndiceGeo] = []
+    /// Sube cuando cambia algo del sello que no está en el índice (minimapas, logos, preferencia).
+    @Published var versionSello = 0
     let raiz: URL
 
     init(raiz: URL = FileStore.proyectosGeo) {
@@ -217,6 +219,8 @@ final class GeoStore: ObservableObject {
         guard let ind = indice(id) else { return }
         for f in ind.fotos where fotos.contains(f.id) {
             try? FileStore.fm.removeItem(at: url(f, proyecto: id))
+            try? FileStore.fm.removeItem(at: GeoSello.urlMapa(dir: dir(id), foto: f.id))
+            GeoSello.borrarDerivados(f.id, dir: dir(id))
         }
         modificar(id) { $0.fotos.removeAll { fotos.contains($0.id) } }
     }
@@ -236,6 +240,7 @@ final class GeoStore: ObservableObject {
         let nueva = f
         modificar(id) { $0.fotos.append(nueva) }
         ordenar()
+        if nueva.tieneGPS { Task { await GeoMapas.completar(id, store: self) } }
         return nueva
     }
 

@@ -284,7 +284,7 @@ struct GeoCamaraView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.15))
                 if let u = ultima {
-                    GeoMiniatura(url: store.url(u, proyecto: proyecto), lado: 160)
+                    GeoMiniatura(url: store.url(u, proyecto: proyecto), lado: 160, foto: u)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 if tomadas > 0 {
