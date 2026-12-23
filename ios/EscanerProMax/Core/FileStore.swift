@@ -68,7 +68,6 @@ enum FileStore {
     static func tamanoLegible(_ bytes: Int64) -> String {
         let f = ByteCountFormatter()
         f.countStyle = .file
-        f.locale = Locale(identifier: "es_ES")
         return f.string(fromByteCount: bytes)
     }
 

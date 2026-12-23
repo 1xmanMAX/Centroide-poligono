@@ -14,7 +14,8 @@ simulador() { # nombre del primer simulador disponible que contenga $1
 import json,sys
 d=json.load(sys.stdin)['devices']
 c=[x['name'] for k,v in d.items() if 'iOS' in k for x in v if '$1' in x['name']]
-print(c[-1] if c else '')"
+e=[n for n in c if n=='$1']
+print((e or c or [''])[-1])"
 }
 IPHONE="$(simulador 'iPhone 16 Pro')"; [ -n "$IPHONE" ] || IPHONE="$(simulador 'iPhone')"
 IPAD="$(simulador 'iPad Pro 13')"; [ -n "$IPAD" ] || IPAD="$(simulador 'iPad Pro')"; [ -n "$IPAD" ] || IPAD="$(simulador 'iPad')"
