@@ -43,6 +43,7 @@ struct FiltroGeo: Equatable {
 struct GeoProyectoView: View {
     let id: UUID
     var abrirCamara = false
+    var ruta: Binding<[DestinoGeo]> = .constant([])
 
     @ObservedObject private var store = GeoStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -57,7 +58,6 @@ struct GeoProyectoView: View {
     @State private var camaraSistema = false
     @State private var importados: [PhotosPickerItem] = []
     @State private var exportar: PedidoExport?
-    @State private var mapa = false
     @State private var ajustes = false
     @State private var nuevaEtiqueta = false
     @State private var textoEtiqueta = ""
@@ -116,7 +116,6 @@ struct GeoProyectoView: View {
             GeoAjustesProyectoView(proyecto: id) { dismiss() }
         }
         .sheet(item: $compartir) { c in ShareSheet(items: c.urls) }
-        .navigationDestination(isPresented: $mapa) { GeoMapaView(proyecto: id) }
         .alert("Nueva etiqueta", isPresented: $nuevaEtiqueta) {
             TextField("Una palabra", text: $textoEtiqueta)
                 .textInputAutocapitalization(.never)
@@ -159,7 +158,6 @@ struct GeoProyectoView: View {
             if abrirCamara || Demo.es("geo.camara") { camara = true }
             if Demo.es("geo.visor"), let f = todas.first(where: { $0.descripcion.contains("Buzón") }) ?? todas.first { visor = IdFoto(id: f.id) }
             if Demo.es("geo.exportar") { exportar = PedidoExport(seleccion: []) }
-            if Demo.es("geo.mapa") { mapa = true }
             await store.completarDirecciones(id)
         }
     }
@@ -168,6 +166,13 @@ struct GeoProyectoView: View {
 
     @ViewBuilder
     private func contenido(_ ind: IndiceGeo) -> some View {
+        VStack(spacing: 0) {
+            barraEtiquetas(ind)
+            galeria(ind)
+        }
+    }
+
+    private func galeria(_ ind: IndiceGeo) -> some View {
         ScrollView {
             if verFiltros { panelFiltros(ind).transition(.move(edge: .top).combined(with: .opacity)) }
             if visibles.isEmpty {
@@ -188,7 +193,6 @@ struct GeoProyectoView: View {
                     if n != columnas { withAnimation(.snappy) { columnasGuardadas = n } }
                 }
         )
-        .safeAreaInset(edge: .top, spacing: 0) { barraEtiquetas(ind) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if seleccionando { barraSeleccion(ind) } else { barraCamara }
         }
@@ -220,7 +224,7 @@ struct GeoProyectoView: View {
 
     private func cabeceraDia(_ dia: Date, fotos: [FotoGeo]) -> some View {
         HStack {
-            Text(GeoFormato.dia(dia).capitalized(with: Locale(identifier: "es_ES")))
+            Text(GeoProyectoView.tituloDia(dia))
                 .font(.subheadline.weight(.semibold))
             Text("\(fotos.count)").font(.caption).foregroundStyle(.secondary)
             Spacer()
@@ -238,11 +242,16 @@ struct GeoProyectoView: View {
         .background(.bar)
     }
 
+    static func tituloDia(_ d: Date) -> String {
+        let t = GeoFormato.dia(d)
+        return t.prefix(1).uppercased() + String(t.dropFirst())
+    }
+
     private func celda(_ f: FotoGeo) -> some View {
         let marcada = seleccion.contains(f.id)
         return Color.clear
             .aspectRatio(1, contentMode: .fit)
-            .overlay { GeoMiniatura(url: store.url(f, proyecto: id), lado: columnas <= 3 ? 420 : 260) }
+            .overlay { GeoMiniatura(url: store.url(f, proyecto: id), lado: columnas <= 3 ? 600 : 420) }
             .clipped()
             .overlay(alignment: .bottomLeading) {
                 if !f.tieneGPS {
@@ -484,7 +493,7 @@ struct GeoProyectoView: View {
                     Button { verFiltros.toggle() } label: {
                         Label(verFiltros ? "Ocultar filtros" : "Filtrar", systemImage: "line.3.horizontal.decrease.circle")
                     }
-                    Button { mapa = true } label: { Label("Mapa", systemImage: "map") }
+                    Button { ruta.wrappedValue.append(DestinoGeo(id: id, mapa: true)) } label: { Label("Mapa", systemImage: "map") }
                         .disabled(!todas.contains(where: \.tieneGPS))
                     Divider()
                     Button { ajustes = true } label: { Label("Ajustes del proyecto", systemImage: "gearshape") }

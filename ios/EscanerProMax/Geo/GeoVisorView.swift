@@ -141,8 +141,11 @@ struct GeoVisorView: View {
                         alBorrar: { borrar = true },
                         alCerrar: { withAnimation(.snappy) { detalles = false } },
                         preparando: preparando)
-            .background(Color(.systemGroupedBackground))
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18))
+            .background(
+                UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18)
+                    .fill(Color(.systemGroupedBackground))
+                    .ignoresSafeArea(edges: .bottom)
+            )
     }
 
     private func compartirActual() async {
@@ -165,81 +168,66 @@ struct GeoVisorView: View {
     }
 }
 
-/// Foto con zoom (UIScrollView): pellizcar, doble toque y desplazamiento.
-struct GeoFotoZoom: UIViewRepresentable {
+/// Foto con zoom: pellizcar (1×–6×), doble toque y arrastrar cuando hay zoom.
+struct GeoFotoZoom: View {
     let url: URL
     let recorte: RecorteGeo
+    @State private var imagen: UIImage?
+    @State private var zoom: CGFloat = 1
+    @State private var zoomBase: CGFloat = 1
+    @State private var desplazamiento: CGSize = .zero
+    @State private var desplazamientoBase: CGSize = .zero
 
-    final class Desplazable: UIScrollView {
-        weak var imagen: UIImageView?
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            if zoomScale <= 1.0001, let imagen, imagen.frame.size != bounds.size {
-                imagen.frame = CGRect(origin: .zero, size: bounds.size)
-                contentSize = bounds.size
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let imagen {
+                    Image(uiImage: imagen)
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(zoom)
+                        .offset(desplazamiento)
+                } else {
+                    ProgressView().tint(.white)
+                }
             }
-        }
-    }
-
-    func makeUIView(context: Context) -> Desplazable {
-        let s = Desplazable()
-        s.minimumZoomScale = 1
-        s.maximumZoomScale = 6
-        s.showsVerticalScrollIndicator = false
-        s.showsHorizontalScrollIndicator = false
-        s.contentInsetAdjustmentBehavior = .never
-        s.bouncesZoom = true
-        s.delegate = context.coordinator
-        let iv = UIImageView()
-        iv.contentMode = .scaleAspectFit
-        iv.isUserInteractionEnabled = true
-        s.addSubview(iv)
-        s.imagen = iv
-        context.coordinator.imagen = iv
-        let doble = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinador.dobleToque(_:)))
-        doble.numberOfTapsRequired = 2
-        s.addGestureRecognizer(doble)
-        context.coordinator.cargar(url: url, recorte: recorte)
-        return s
-    }
-
-    func updateUIView(_ s: Desplazable, context: Context) {
-        context.coordinator.cargar(url: url, recorte: recorte)
-    }
-
-    func makeCoordinator() -> Coordinador { Coordinador() }
-
-    @MainActor
-    final class Coordinador: NSObject, UIScrollViewDelegate {
-        weak var imagen: UIImageView?
-        private var clave: String?
-
-        func cargar(url: URL, recorte: RecorteGeo) {
-            let c = "\(url.path)|\(recorte.x)|\(recorte.y)|\(recorte.ancho)|\(recorte.alto)"
-            guard c != clave else { return }
-            clave = c
-            let lado = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 1.5
-            Task.detached(priority: .userInitiated) {
-                let img = GeoImagen.recortada(url, recorte: recorte, ladoLargo: lado)
-                await MainActor.run { [weak self] in
-                    guard let self, self.clave == c, let img else { return }
-                    self.imagen?.image = UIImage(cgImage: img)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { v in zoom = min(6, max(1, zoomBase * v.magnification)) }
+                    .onEnded { _ in
+                        zoomBase = zoom
+                        if zoom <= 1.01 { reiniciar() }
+                    }
+            )
+            .highPriorityGesture(
+                DragGesture()
+                    .onChanged { v in
+                        desplazamiento = CGSize(width: desplazamientoBase.width + v.translation.width,
+                                                height: desplazamientoBase.height + v.translation.height)
+                    }
+                    .onEnded { _ in desplazamientoBase = desplazamiento },
+                including: zoom > 1.01 ? .all : .subviews
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.snappy) {
+                    if zoom > 1.01 { reiniciar() } else { zoom = 2.5; zoomBase = 2.5 }
                 }
             }
         }
-
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imagen }
-
-        @objc func dobleToque(_ g: UITapGestureRecognizer) {
-            guard let s = g.view as? UIScrollView else { return }
-            if s.zoomScale > 1 {
-                s.setZoomScale(1, animated: true)
-            } else {
-                let p = g.location(in: imagen)
-                let w = s.bounds.width / 2.5, h = s.bounds.height / 2.5
-                s.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
-            }
+        .clipped()
+        .task(id: "\(url.path)|\(recorte.x)|\(recorte.y)|\(recorte.ancho)|\(recorte.alto)") {
+            let u = url, r = recorte
+            let lado = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 1.5
+            let cg = await Task.detached(priority: .userInitiated) { GeoImagen.recortada(u, recorte: r, ladoLargo: lado) }.value
+            imagen = cg.map { UIImage(cgImage: $0) }
         }
+    }
+
+    private func reiniciar() {
+        zoom = 1; zoomBase = 1
+        desplazamiento = .zero; desplazamientoBase = .zero
     }
 }
 

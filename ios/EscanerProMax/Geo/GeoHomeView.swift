@@ -4,12 +4,13 @@ import SwiftUI
 struct DestinoGeo: Hashable {
     let id: UUID
     var camara = false
+    var mapa = false
 }
 
 /// Inicio de Foto GPS: proyectos como carpetas.
 struct GeoHomeView: View {
     @ObservedObject private var store = GeoStore.shared
-    @State private var ruta: [DestinoGeo] = Demo.activo && Demo.pantalla.hasPrefix("geo.") ? [DestinoGeo(id: GeoDemo.proyectoPrincipal)] : []
+    @State private var ruta: [DestinoGeo] = GeoHomeView.rutaDemo
     @State private var busqueda = ""
     @State private var creando = false
     @State private var nombreNuevo = ""
@@ -71,7 +72,11 @@ struct GeoHomeView: View {
                 }
             }
             .navigationDestination(for: DestinoGeo.self) { d in
-                GeoProyectoView(id: d.id, abrirCamara: d.camara)
+                if d.mapa {
+                    GeoMapaView(proyecto: d.id)
+                } else {
+                    GeoProyectoView(id: d.id, abrirCamara: d.camara, ruta: $ruta)
+                }
             }
             .alert("Nuevo proyecto", isPresented: $creando) {
                 TextField("Nombre", text: $nombreNuevo)
@@ -93,6 +98,12 @@ struct GeoHomeView: View {
                 }
             } message: { Text("Las fotos originales se eliminarán de este dispositivo.") }
         }
+    }
+
+    static var rutaDemo: [DestinoGeo] {
+        guard Demo.activo, Demo.pantalla.hasPrefix("geo.") else { return [] }
+        let p = DestinoGeo(id: GeoDemo.proyectoPrincipal)
+        return Demo.pantalla == "geo.mapa" ? [p, DestinoGeo(id: p.id, mapa: true)] : [p]
     }
 
     private func pedirNombre() {
