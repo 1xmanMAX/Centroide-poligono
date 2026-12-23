@@ -757,3 +757,10 @@ entrar con mi huella». Nombre en la UI: **Bóveda** (siempre). Notas: /tmp/clau
 - 2026-12-13: revisión visual ronda 1 (1197f0e) y 2 (c83459b) integradas en libre: 75 capturas Robolectric, 22 arreglos de diseño. Capturas en scratchpad/capturas y capturas2 (fuera del repo). 975 tests OK. Sigue pendiente la llave de firma para el APK 1.16.0.
 
 - 2026-12-13: Libre 1.16.0 (versionCode 18) firmado con LLAVE NUEVA (libre-keystore-2.jks, alias libre; la anterior se perdió en el cambio de contenedor y el usuario tampoco la tenía). Requiere desinstalar la versión anterior. Llave enviada al usuario; está en scratchpad/libre (efímero). 975 tests OK.
+
+## iOS / iPadOS (desde 2026-12-23)
+- Petición del usuario: versión iOS/iPadOS del escáner basada en el escáner nativo de iOS (VisionKit) pero con valor añadido (más filtros, OCR, firma, DNI, PDF con contraseña…) + Foto GPS (fotos georreferenciadas).
+- Proyecto SwiftUI en `ios/` (XcodeGen `ios/project.yml`, iOS 17+, sin dependencias). Sin Mac aquí: compila GitHub Actions (`.github/workflows/ios.yml` → `ios/scripts/ci.sh todo`: pruebas, capturas en simulador iPhone/iPad con `CapturasUITests` en modo demo `-demo -pantalla <id>`, IPA sin firmar). Artefacto `ios-resultados`.
+- Rama `ios-base`: base (pestañas Documentos/Foto GPS/Bóveda/Ajustes, temas, Bóveda con Face ID y protección completa, Ajustes). CI verde (run 51222592440).
+- En curso (agentes en worktrees): `ios-escaner` (../wt-ios-escaner, notas /tmp/claude-0/bench/notes_ios_escaner.md) y `ios-geo` (../wt-ios-geo, notas notes_ios_geo.md). Luego: fusionar en ios-base → libre, revisar capturas, enviar IPA al usuario.
+- Instalar en iPhone: el IPA sale sin firmar; hay que firmarlo con un Apple ID (Sideloadly/AltStore, caduca a los 7 días con cuenta gratuita) o con cuenta de desarrollador (99 $/año, TestFlight/App Store).
