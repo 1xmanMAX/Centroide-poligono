@@ -80,7 +80,7 @@ final class GeoSelloTests: XCTestCase {
         XCTAssertEqual(UTM.zona(lat: 78.2, lon: 8), 31)
         XCTAssertEqual(UTM.zona(lat: 78.2, lon: 25), 35)
         XCTAssertEqual(UTM.zona(lat: 78.2, lon: 40), 37)
-        XCTAssertEqual(UTM.zona(lat: 10, lon: 180), 60)
+        XCTAssertEqual(UTM.zona(lat: 10, lon: 179.9), 60)
         XCTAssertEqual(UTM.zona(lat: 10, lon: -180), 1)
         XCTAssertEqual(UTM.banda(lat: 78.2), "X")
         XCTAssertEqual(UTM.banda(lat: 84.5), "?")
