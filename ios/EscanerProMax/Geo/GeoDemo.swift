@@ -40,7 +40,7 @@ enum GeoDemo {
             for (i, p) in puntos.enumerated() {
                 let semilla = n * 10 + i
                 guard let datos = jpeg(semilla: semilla, vertical: p.vertical) else { continue }
-                let fecha = fechaBase.addingTimeInterval(TimeInterval(-p.dias * 86400 + p.hora * 3600 + p.minuto * 60))
+                let fecha = fechaBase.addingTimeInterval(TimeInterval(p.hora * 3600 + p.minuto * 60 - p.dias * 86400))
                 // La tercera foto del segundo proyecto queda sin GPS para mostrar el aviso.
                 let gps: DatosGPS? = (n == 1 && i == 2) ? nil : DatosGPS(lat: p.lat, lon: p.lon, altitud: 150 + Double(i), precision: Double(3 + i % 5), rumbo: Double((i * 47) % 360))
                 let fid = UUID(uuidString: String(format: "00000000-0000-4000-9000-%06d%06d", n + 1, i + 1)) ?? UUID()

@@ -201,7 +201,7 @@ struct GeoCamaraView: View {
 
     private var indicadorGPS: some View {
         let p = ubicacion.precisionActual
-        let color: Color = ubicacion.sinPermiso || p == nil ? .gray : p! <= 10 ? .green : p! <= 30 ? .yellow : .red
+        let color = GeoCamaraView.colorPrecision(p, sinPermiso: ubicacion.sinPermiso)
         let texto = ubicacion.sinPermiso ? "Sin GPS" : p.map { "±\(Int($0.rounded())) m" } ?? "GPS…"
         return Button {
             if ubicacion.sinPermiso { avisoGPS = true }
@@ -216,6 +216,13 @@ struct GeoCamaraView: View {
             .background(Capsule().fill(.black.opacity(0.45)))
         }
         .accessibilityLabel(ubicacion.sinPermiso ? "Ubicación desactivada" : "Precisión GPS \(texto)")
+    }
+
+    static func colorPrecision(_ p: Double?, sinPermiso: Bool) -> Color {
+        guard !sinPermiso, let p else { return Color.gray }
+        if p <= 10 { return Color.green }
+        if p <= 30 { return Color.yellow }
+        return Color.red
     }
 
     private var iconoFlash: String {

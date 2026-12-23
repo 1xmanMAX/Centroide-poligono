@@ -197,8 +197,12 @@ struct ZipGeo {
 
     private static func dos(_ d: Date) -> (UInt16, UInt16) {
         let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)
-        let hora = UInt16((c.hour ?? 0) << 11 | (c.minute ?? 0) << 5 | (c.second ?? 0) / 2)
-        let fecha = UInt16(max(0, (c.year ?? 1980) - 1980) << 9 | (c.month ?? 1) << 5 | (c.day ?? 1))
+        let h: Int = c.hour ?? 0, mi: Int = c.minute ?? 0, se: Int = c.second ?? 0
+        let an: Int = max(0, (c.year ?? 1980) - 1980), me: Int = c.month ?? 1, di: Int = c.day ?? 1
+        let vh: Int = (h << 11) | (mi << 5) | (se / 2)
+        let vf: Int = (an << 9) | (me << 5) | di
+        let hora = UInt16(truncatingIfNeeded: vh)
+        let fecha = UInt16(truncatingIfNeeded: vf)
         return (hora, fecha)
     }
 
