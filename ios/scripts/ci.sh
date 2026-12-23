@@ -42,14 +42,15 @@ if [[ "$MODO" == capturas || "$MODO" == todo ]]; then
     xcrun xcresulttool export attachments --path "$R" --output-path "$OUT/capturas/raw-$(echo "$DEV" | tr -cd A-Za-z0-9)" || true
   done
   python3 - "$OUT/capturas" <<'PY'
-import json,os,shutil,sys,glob
+import json,os,shutil,sys,glob,re
 base=sys.argv[1]
 for m in glob.glob(os.path.join(base,'raw-*','manifest.json')):
     raw=os.path.dirname(m)
     for test in json.load(open(m)):
         for a in test.get('attachments',[]):
             n=a.get('suggestedHumanReadableName') or a['exportedFileName']
-            n=n.split('_0_')[0] if '_0_' in n else os.path.splitext(n)[0]
+            n=re.sub(r'\.(png|jpe?g|heic)$','',n,flags=re.I)
+            n=re.sub(r'_\d+_[0-9A-Fa-f-]{36}$','',n)
             shutil.copy(os.path.join(raw,a['exportedFileName']), os.path.join(base, n+'.png'))
 PY
   ls "$OUT/capturas" | head -100
