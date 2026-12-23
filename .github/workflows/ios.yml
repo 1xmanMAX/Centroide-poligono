@@ -1,0 +1,32 @@
+name: iOS
+
+on:
+  push:
+    branches: [libre, 'ios-*']
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'pruebas | capturas | ipa | todo'
+        default: todo
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)" && xcodebuild -version
+      - name: Compilar, probar, capturas e IPA
+        working-directory: ios
+        run: scripts/ci.sh "${{ github.event.inputs.modo || 'todo' }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-resultados
+          path: |
+            ios/build/ci/*.ipa
+            ios/build/ci/*.log
+            ios/build/ci/capturas/*.png
+          retention-days: 14
