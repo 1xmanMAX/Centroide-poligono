@@ -152,7 +152,8 @@ struct DocumentDetailView: View {
             .background(.regularMaterial, in: Capsule())
             .padding(.top, 8)
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottomLeading) {
+            // A la izquierda: el botón de Live Text de iOS aparece abajo a la derecha.
             if let c = pagina?.codigos.first {
                 Button { verTexto = true } label: {
                     Label(c.nombreTipo, systemImage: "qrcode")
