@@ -67,6 +67,8 @@ data class StampFields(
     val map: Boolean = true,
     val logos: Boolean = true,
     val utm: Boolean = true,
+    /** Coordenadas en decimal y GMS (línea pequeña bajo la UTM, como en iOS). */
+    val coords: Boolean = true,
     val dateTime: Boolean = true,
     /** Lugar: dirección del geocodificador o, si no hay, la ubicación del proyecto (distrito/provincia). */
     val location: Boolean = true,

@@ -74,7 +74,7 @@ object StampRenderer {
     }
 
     /**
-     * Líneas de texto del sello (sin Android: probado en la JVM): lugar, UTM y fecha y hora. Nada más: la información
+     * Líneas de texto del sello (sin Android: probado en la JVM), igual que en iOS: fecha y hora, UTM, coordenadas y lugar. Nada más: la información
      * de la obra (partida, N°, incidencia, descripciones) va solo en los metadatos.
      */
     fun lines(meta: GeoPhotoMeta, p: Proyecto?, cfg: StampConfig = meta.stampCfg ?: p?.stamp ?: StampConfig()): List<StampLine> {
@@ -86,6 +86,7 @@ object StampRenderer {
             out += if (fix == null) StampLine("Sin ubicación GPS", 3.5f, bold = true, accent = true)
             else StampLine(fix.utm.stampLine() + "  WGS84", 3.5f, bold = true, accent = true)
         }
+        if (f.coords && fix != null) out += StampLine(LatLonFormat.stampCoords(fix.lat, fix.lon), 2.6f)
         if (f.location) {
             val place = meta.address?.takeIf { it.isNotBlank() } ?: p?.lugar?.takeIf { it.isNotBlank() }
             if (place != null) out += StampLine(place, 2.9f, maxLines = 2)

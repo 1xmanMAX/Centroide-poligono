@@ -157,7 +157,7 @@ class GeoStampOverlayTest {
         // sin GPS no hay mapa
         assertNull(render(StampConfig(), meta().copy(fix = null)).layout.map)
         // solo el mapa: sin texto
-        val onlyMap = render(StampConfig(fields = StampFields(utm = false, dateTime = false, location = false, logos = false)))
+        val onlyMap = render(StampConfig(fields = StampFields(utm = false, coords = false, dateTime = false, location = false, logos = false)))
         assertEquals(0, onlyMap.layout.text.height())
         // tamaño del mapa
         val small = render(StampConfig(mapSize = MapSize.SMALL)).layout.map!!

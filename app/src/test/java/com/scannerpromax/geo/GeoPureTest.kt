@@ -151,13 +151,13 @@ class GeoPureTest {
         val secret = "DESCRIPCION-OCULTA-123"
         val lines = StampRenderer.lines(meta(secret), p)
         val text = lines.joinToString("\n") { it.text }
-        assertEquals(listOf("03/11/2026 10:00:00 (UTC−05:00)", "UTM 18L  E 278 962  N 8 667 579  WGS84", "Cercado de Lima, Lima"), lines.map { it.text })
+        assertEquals(listOf("03/11/2026 10:00:00 (UTC−05:00)", "UTM 18 Sur  E 278 962  N 8 667 579  WGS84", "-12.045667, -77.030444  ·  12°02'44.4\"S 077°01'49.6\"W", "Cercado de Lima, Lima"), lines.map { it.text })
         // nada de la obra en la foto: ni descripción, ni proyecto, ni partida, ni N°, ni incidencia, ni progresiva
         for (hidden in listOf(secret, "Mejoramiento", "02.01.03", "F0012", "INC-", "Eje A-3", "0+120", "Municipalidad")) assertFalse(hidden, text.contains(hidden))
         // con dirección del geocodificador, se usa esa
         assertEquals("Jr. de la Unión 300, Lima", StampRenderer.lines(meta(secret).copy(address = "Jr. de la Unión 300, Lima"), p).last().text)
         // campos configurables
-        val off = p.copy(stamp = StampConfig(fields = StampFields(utm = false, location = false)))
+        val off = p.copy(stamp = StampConfig(fields = StampFields(utm = false, coords = false, location = false)))
         assertEquals(listOf("03/11/2026 10:00:00 (UTC−05:00)"), StampRenderer.lines(meta(secret), off).map { it.text })
         assertEquals("Sin ubicación GPS", StampRenderer.lines(meta(secret).copy(fix = null), null)[1].text)
         assertEquals("SO", StampRenderer.cardinal(225f)); assertEquals("N", StampRenderer.cardinal(359f))

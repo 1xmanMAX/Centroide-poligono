@@ -388,7 +388,7 @@ private fun DetallesPanel(
         val fx = m.fix
         if (fx == null) Text("Sin ubicación GPS", color = ui.secondaryLabel) else {
             val u = fx.utm
-            Text(u.stampLine() + "  WGS84 (zona ${u.zoneHemisphere})", color = ui.label, fontWeight = FontWeight.SemiBold)
+            Text(u.stampLine() + "  WGS84", color = ui.label, fontWeight = FontWeight.SemiBold)
             Text("Lat ${LatLonFormat.decimal(fx.lat)}  Lon ${LatLonFormat.decimal(fx.lon)}", color = ui.label)
             Text(
                 listOfNotNull(

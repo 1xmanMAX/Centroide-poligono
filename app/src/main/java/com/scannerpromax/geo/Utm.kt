@@ -31,7 +31,7 @@ data class UtmCoord(
     val zoneHemisphere: String get() = "$zone ${if (south) "Sur" else "Norte"}"
 
     /** «UTM 18L  E 279 123  N 8 664 321» (metros redondeados, miles separados por espacio fino). */
-    fun stampLine(): String = "UTM $zoneLabel  E ${groupThousands(easting.roundToLong())}  N ${groupThousands(northing.roundToLong())}"
+    fun stampLine(): String = "UTM $zoneHemisphere  E ${groupThousands(easting.roundToLong())}  N ${groupThousands(northing.roundToLong())}"
 
     companion object {
         fun groupThousands(v: Long): String {
@@ -185,6 +185,21 @@ object Utm {
 
 /** Formatos de latitud/longitud para el sello y los metadatos. */
 object LatLonFormat {
+    /**
+     * Línea de coordenadas del sello, igual que en iOS: «-12.046822, -77.042255  ·  12°02'48.6"S 077°02'32.1"W»
+     * (GMS con grados de latitud a 2 cifras, de longitud a 3, y W/E internacional).
+     */
+    fun stampCoords(lat: Double, lon: Double): String =
+        "${decimal(lat)}, ${decimal(lon)}  ·  ${gmsFixed(lat, true)} ${gmsFixed(lon, false)}"
+
+    private fun gmsFixed(v: Double, isLat: Boolean): String {
+        val ref = if (isLat) (if (v >= 0) 'N' else 'S') else (if (v >= 0) 'E' else 'W')
+        var t = Math.round(abs(v) * 36000).toDouble() // décimas de segundo
+        val d = (t / 36000).toInt(); t -= d * 36000.0
+        val m = (t / 600).toInt(); t -= m * 600.0
+        return String.format(java.util.Locale.US, if (isLat) "%02d°%02d'%04.1f\"%c" else "%03d°%02d'%04.1f\"%c", d, m, t / 10, ref)
+    }
+
     /** «-12.045667°» con [decimals] decimales (6 ≈ 0,11 m). */
     fun decimal(v: Double, decimals: Int = 6): String = String.format(java.util.Locale.US, "%.${decimals}f", v)
 

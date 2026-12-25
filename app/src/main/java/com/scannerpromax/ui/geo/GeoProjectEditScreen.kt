@@ -524,6 +524,7 @@ private fun StampSettings(store: GeoPhotoStore, p: Proyecto, db: ProyectoDb, upd
     InsetGroup(header = "Qué se ve", footer = "Partida, N°, incidencia y descripciones van solo en los metadatos.") {
         item { ToggleRow("Mapa pequeño con el punto", st.fields.map, { v -> upd { it.copy(fields = it.fields.copy(map = v)) } }) }
         item { ToggleRow("Coordenada UTM (WGS84)", st.fields.utm, { v -> upd { it.copy(fields = it.fields.copy(utm = v)) } }) }
+        item { ToggleRow("Coordenadas (decimal y GMS)", st.fields.coords, { v -> upd { it.copy(fields = it.fields.copy(coords = v)) } }) }
         item { ToggleRow("Fecha y hora", st.fields.dateTime, { v -> upd { it.copy(fields = it.fields.copy(dateTime = v)) } }) }
         item { ToggleRow("Lugar (dirección o ubicación de la obra)", st.fields.location, { v -> upd { it.copy(fields = it.fields.copy(location = v)) } }) }
         item { ToggleRow("Logo", st.fields.logos, { v -> upd { it.copy(fields = it.fields.copy(logos = v)) } }) }

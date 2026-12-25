@@ -91,7 +91,9 @@ class UtmTest {
 
     @Test fun lineaDelSello() {
         val u = UtmCoord(18, 'L', true, 279123.4, 8664321.49)
-        assertEquals("UTM 18L  E 279 123  N 8 664 321", u.stampLine())
+        assertEquals("UTM 18 Sur  E 279 123  N 8 664 321", u.stampLine())
+        assertEquals("-12.046822, -77.042755  ·  12°02'48.6\"S 077°02'33.9\"W", LatLonFormat.stampCoords(-12.046822, -77.042755))
+        assertEquals("0.000000, 1.500000  ·  00°00'00.0\"N 001°30'00.0\"E", LatLonFormat.stampCoords(0.0, 1.5))
         assertEquals("1 000 000", UtmCoord.groupThousands(1_000_000))
         assertEquals("999", UtmCoord.groupThousands(999))
     }
